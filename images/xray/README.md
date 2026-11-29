@@ -122,8 +122,9 @@ file, the JSON path and the referenced path, never a value.
 - An object holding `$file`, `$vlessDecryption`, `$vlessClients`,
   `$hysteriaUsers`, `$proxy`, `$wireguard` or `$upstreams` and any other key, or a path that is not an absolute path in a string
   (`$vlessClients` also takes [an object](#a-servers-relays), and so does
-  [`$hysteriaUsers`](#one-vless-client-per-device), and `$gateway`, `$gatewayClients` and [`$selfSigned`](#a-certificate-from-a-seed)
-  take no path, with their own checks). A near miss would otherwise reach Xray as a literal.
+  [`$hysteriaUsers`](#hysteria2-passwords-from-a-key); `$gateway`,
+  `$gatewayClients` and [`$selfSigned`](#a-certificate-from-a-seed) take no
+  path, with their own checks). A near miss would otherwise reach Xray as a literal.
 - A seed file that is not exactly 128 hex characters.
 - A client list with a line it refuses (see below).
 - A proxy file that is not one `[user:pass@]host:port` (see below).
@@ -192,8 +193,30 @@ carries the UUID its VLESS links do:
 [{"auth": "3f2c1f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f"}, {"auth": "6b1d2c3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", "email": "phone"}]
 ```
 
-With an object naming the file and a key, each device's `auth` is a password
-derived from its id under that key, in place of the id:
+Each of these exits 78. The message names the line, never an id:
+
+- An id that is not a UUID written as 8-4-4-4-12 hex digits. Xray itself maps
+  any other string of 1 to 30 bytes to a UUIDv5, so a typo would become a
+  different id that looks valid and locks its device out.
+- A name that is not 1 to 64 of `A-Z a-z 0-9 . _ @ + -`.
+- A line with more than two fields.
+- An id or a name that appears twice, ignoring case. Xray compares emails
+  ignoring case and refuses the second.
+- Two ids that differ only in bytes 6 and 7, their third group. Xray zeroes
+  those bytes before it looks an id up (and hands them to routing as
+  `vlessRoute`), keeping the client listed last, so both devices would be
+  logged and routed as that one. The message names both lines, with their
+  names, any UUID in a name shown as `<uuid>`.
+- No client at all once comments and blank lines are skipped.
+
+The summary shows the count, not the ids, and the ids are redacted from
+`xray run -test` output like every other resolved value.
+
+### Hysteria2 passwords from a key
+
+`$hysteriaUsers` also takes an object naming the clients file and a key. Each
+device's `auth` is then a password derived from its id under that key, in
+place of the id:
 
 ```json
 "settings": {"version": 2, "users": {"$hysteriaUsers": {"clients": "/run/secrets/vless_clients", "key": "/run/secrets/hysteria2_key"}}}
@@ -214,25 +237,6 @@ derived from its id under that key, in place of the id:
   with a key other than `clients` and `key`, or either not an absolute path.
 - The summary names both files and counts the users. Ids and passwords are
   redacted.
-
-Each of these exits 78. The message names the line, never an id:
-
-- An id that is not a UUID written as 8-4-4-4-12 hex digits. Xray itself maps
-  any other string of 1 to 30 bytes to a UUIDv5, so a typo would become a
-  different id that looks valid and locks its device out.
-- A name that is not 1 to 64 of `A-Z a-z 0-9 . _ @ + -`.
-- A line with more than two fields.
-- An id or a name that appears twice, ignoring case. Xray compares emails
-  ignoring case and refuses the second.
-- Two ids that differ only in bytes 6 and 7, their third group. Xray zeroes
-  those bytes before it looks an id up (and hands them to routing as
-  `vlessRoute`), keeping the client listed last, so both devices would be
-  logged and routed as that one. The message names both lines, with their
-  names, any UUID in a name shown as `<uuid>`.
-- No client at all once comments and blank lines are skipped.
-
-The summary shows the count, not the ids, and the ids are redacted from
-`xray run -test` output like every other resolved value.
 
 ### A server's relays
 
@@ -658,7 +662,7 @@ devices, each named `<device>@<group>`, none at the first start. The inbound's
 `settings.flow` gives a VLESS client its flow, as for `$vlessClients`.
 `{"hysteria": "/run/secrets/hysteria2_key"}` in a Hysteria2 inbound's
 `settings.users` gives each device the password derived from its id under the
-relay's own key, as [`$hysteriaUsers`'s object form](#one-vless-client-per-device)
+relay's own key, as [`$hysteriaUsers`'s object form](#hysteria2-passwords-from-a-key)
 does on a server; the agent adds the devices it learns of by those passwords
 too. The lists the relay fetches stay as they are.
 
