@@ -88,6 +88,17 @@ setcap cap_net_bind_service=+ep /usr/local/bin/caddy
 /usr/local/bin/caddy list-modules | grep -x caddy.listeners.layer4
 ```
 
-Then point the unit's `ExecStart` at `/usr/local/bin/caddy`. A package
+Then point the unit's `ExecStart` at `/usr/local/bin/caddy`, and give it the
+image's `GODEBUG=multipathtcp=0`, which a copied binary leaves behind: Go
+1.24+ listens with Multipath TCP by default, and on a kernel without the
+October 2026 fix an IPv4 MPTCP listener can be taken over remotely.
+
+```sh
+mkdir -p /etc/systemd/system/caddy.service.d
+printf '[Service]\nEnvironment=GODEBUG=multipathtcp=0\n' >/etc/systemd/system/caddy.service.d/mptcp.conf
+systemctl daemon-reload && systemctl restart caddy
+```
+
+A package
 upgrade replaces `/usr/bin/caddy`, never this one: copy the next build when
 this image's tag moves, or hold the package (`apt-mark hold caddy`).
