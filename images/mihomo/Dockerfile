@@ -46,6 +46,11 @@ RUN --mount=type=bind,from=upstream,source=/mihomo,target=/upstream/mihomo \
 # its CA bundle and tzdata current; mihomo and its geodata do not.
 FROM gcr.io/distroless/static-debian13:nonroot
 
+# No Multipath TCP on listeners: Go 1.24+ enables it by default, and on a
+# kernel without the October 2026 fix an IPv4 MPTCP listener can be taken
+# over remotely. Xray turns it off itself since 26.10.31; nothing else here does.
+ENV GODEBUG=multipathtcp=0
+
 COPY --from=upstream --chown=0:0 /mihomo /usr/local/bin/mihomo
 # No --chmod: with several sources it applies to the directory it creates
 # too, which 0644 would close to uid 65532. Upstream's files are 0644.

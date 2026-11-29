@@ -42,6 +42,11 @@ RUN CGO_ENABLED=0 go test ./tunnel/ \
 
 FROM alpine:${ALPINE_VERSION}
 
+# No Multipath TCP on listeners: Go 1.24+ enables it by default, and on a
+# kernel without the October 2026 fix an IPv4 MPTCP listener can be taken
+# over remotely. Xray turns it off itself since 26.10.31; nothing else here does.
+ENV GODEBUG=multipathtcp=0
+
 COPY --from=build /out/openflux /usr/local/bin/openflux
 # The licence and notices travel with the binary (GPL-3.0-or-later). Its
 # source is the tag's, plus patches/ here.
