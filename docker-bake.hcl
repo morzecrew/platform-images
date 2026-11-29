@@ -461,11 +461,18 @@ variable "XRAY_VERSION" {
   default = "26.11.9"
 }
 
-# Upstream's binary and geodata, pinned by the index digest of
+# xray built from the source of the commit the release tag names, with
+# images/xray/patches applied, never automerged (.github/renovate.json):
+# XRAY_COMMIT moves with the version, here and in the Dockerfile's default,
+# and each patch is dropped once a release carries it. By hand:
+#
+#   git ls-remote https://github.com/XTLS/Xray-core.git 'refs/tags/v<version>*'
+#
+# Upstream's geodata, pinned by the index digest of
 # ghcr.io/xtls/xray-core:${XRAY_VERSION}. Renovate moves the version and not the
 # digest; .github/workflows/follow-digest.yaml then pushes the new version's
-# digest onto its branch. Until it has, images/xray/smoke.sh fails on the
-# version the label names. By hand:
+# digest onto its branch. Until it has, the build fails on the version
+# upstream's binary names. By hand:
 #
 #   docker buildx imagetools inspect ghcr.io/xtls/xray-core:<version> \
 #     --format '{{json .Manifest.Digest}}'
@@ -478,6 +485,7 @@ target "xray" {
   labels     = label("xray", XRAY_VERSION)
   args = {
     XRAY_VERSION      = XRAY_VERSION
+    XRAY_COMMIT       = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
     XRAY_IMAGE_DIGEST = "sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab"
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
     GO_VERSION        = "1.27.4"

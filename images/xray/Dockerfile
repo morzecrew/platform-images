@@ -5,6 +5,11 @@
 # where they are marked.
 # renovate: datasource=github-releases depName=XTLS/Xray-core extractVersion=^v(?<version>.+)$
 ARG XRAY_VERSION=26.11.9
+# The commit the release tag names, here and in docker-bake.hcl, moved by hand
+# with the version: the build refuses a tag that has moved. By hand:
+# `git ls-remote https://github.com/XTLS/Xray-core.git 'refs/tags/v<version>*'`,
+# the ^{} line's commit for an annotated tag, else the tag's own line.
+ARG XRAY_COMMIT=676eaf66f8f05d4d558ee7a74b4736623d3feeb9
 # The image index digest of ghcr.io/xtls/xray-core:${XRAY_VERSION}. Upstream
 # rebuilds a tag when a prerelease is promoted and on a manual dispatch, and
 # each build fetches its geodata from `latest`; the digest is what makes a
@@ -14,7 +19,31 @@ ARG XRAY_IMAGE_DIGEST=sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd81287
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.4
 
-FROM ghcr.io/xtls/xray-core:${XRAY_VERSION}@${XRAY_IMAGE_DIGEST} AS upstream
+FROM ghcr.io/xtls/xray-core:${XRAY_VERSION}@${XRAY_IMAGE_DIGEST} AS release
+
+# The release's xray built from its tag's source as upstream builds its image
+# (.github/docker/Dockerfile there: these flags, on the Go of the day), with
+# patches/ applied to it and the modules it vendors. README.md says why.
+FROM golang:${GO_VERSION}-alpine AS xray
+ARG XRAY_VERSION
+ARG XRAY_COMMIT
+
+# The digest must be the version's too, or the geodata is another release's:
+# upstream's own binary says which release it is.
+RUN --mount=type=bind,from=release,source=/usr/local/bin/xray,target=/release/xray \
+    /release/xray version | grep -q "^Xray ${XRAY_VERSION} " \
+    || { echo "XRAY_IMAGE_DIGEST is not ${XRAY_VERSION}'s (see docker-bake.hcl)" >&2; exit 1; }
+ADD --checksum=${XRAY_COMMIT} https://github.com/XTLS/Xray-core.git#v${XRAY_VERSION} /src
+WORKDIR /src
+RUN --mount=type=bind,source=patches,target=/patches \
+    apk add --no-cache patch >/dev/null \
+    && go mod vendor \
+    && for p in /patches/*.patch; do patch -p1 --no-backup-if-mismatch <"${p}" || exit 1; done \
+    && CGO_ENABLED=0 go build -o /out/xray -trimpath -buildvcs=false -gcflags="all=-l=4" -ldflags "-s -w -buildid=" ./main
+
+# Upstream's release with that xray in place of its own; its geodata stays.
+FROM release AS upstream
+COPY --from=xray /out/xray /usr/local/bin/xray
 
 # The entrypoint is Go, standard library only, because the runtime has no
 # shell: resolving the config's file references in sh would need jq as well.

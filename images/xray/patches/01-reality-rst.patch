@@ -1,0 +1,25 @@
+--- a/vendor/github.com/xtls/reality/tls.go
++++ b/vendor/github.com/xtls/reality/tls.go
+@@ -454,11 +454,19 @@
+ 				}()
+ 			}
+ 			conn.Write(s2cSaved)
+-			io.Copy(underlying, NewRatelimitedConn(target, &config.LimitFallbackDownload))
++			_, err := io.Copy(underlying, NewRatelimitedConn(target, &config.LimitFallbackDownload))
+ 			// Here is bidirectional direct forwarding:
+ 			// client ---underlying--- server ---target--- dest
+-			// Call `underlying.CloseWrite()` once `io.Copy()` returned
+-			underlying.CloseWrite()
++			// Once `io.Copy()` returned, end the client's side as the target ended its own:
++			// FIN (`underlying.CloseWrite()`) when it sent FIN (err==nil), RST when it
++			// reset (or the copy failed otherwise). Like the target's own reset, the RST
++			// drops what the socket still holds unsent
++			if tcp, ok := underlying.(*net.TCPConn); ok && err != nil {
++				tcp.SetLinger(0)
++				tcp.Close()
++			} else {
++				underlying.CloseWrite()
++			}
+ 		}
+ 		waitGroup.Done()
+ 	}()
