@@ -1,0 +1,33 @@
+diff --git a/proxy/freedom/freedom.go b/proxy/freedom/freedom.go
+index 6215647..0ae27c8 100644
+--- a/proxy/freedom/freedom.go
++++ b/proxy/freedom/freedom.go
+@@ -3,9 +3,11 @@ package freedom
+ import (
+ 	"context"
+ 	"crypto/rand"
++	goerrors "errors"
+ 	"io"
+ 	"strings"
+ 	"sync/atomic"
++	"syscall"
+ 	"time"
+ 
+ 	"github.com/pires/go-proxyproto"
+@@ -478,6 +480,16 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 	}
+ 
+ 	if err := task.Run(ctx, requestDone, task.OnSuccess(responseDone, task.Close(output))); err != nil {
++		// A dokodemo-door hands TCP on as it came: when either end resets,
++		// reset the client's connection too (closed once Process returns),
++		// not end it with a FIN
++		if inbound := session.InboundFromContext(ctx); inbound != nil && inbound.Name == "dokodemo-door" && goerrors.Is(err, syscall.ECONNRESET) {
++			if raw, _, _ := proxy.UnwrapRawConn(inbound.Conn); raw != nil {
++				if tcp, ok := raw.(*net.TCPConn); ok {
++					tcp.SetLinger(0)
++				}
++			}
++		}
+ 		return errors.New("connection ends").Base(err)
+ 	}
+ 

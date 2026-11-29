@@ -23,7 +23,7 @@ FROM ghcr.io/xtls/xray-core:${XRAY_VERSION}@${XRAY_IMAGE_DIGEST} AS release
 
 # The release's xray built from its tag's source as upstream builds its image
 # (.github/docker/Dockerfile there: these flags, on the Go of the day), with
-# patches/ applied to the modules it vendors. README.md says why.
+# patches/ applied to it and the modules it vendors. README.md says why.
 FROM golang:${GO_VERSION}-alpine AS xray
 ARG XRAY_VERSION
 ARG XRAY_COMMIT

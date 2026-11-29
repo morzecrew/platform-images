@@ -1020,14 +1020,15 @@ after `-confdir`.
 
 ## Patches
 
-Applied in the order of their names to the modules the source vendors (`go mod
-vendor`), then built as upstream builds its image (its
-`.github/docker/Dockerfile`: the same flags, on `GO_VERSION`). Each is dropped
-once a release carries it.
+Applied in the order of their names to the release's source, with the modules
+it uses vendored (`go mod vendor`) so a patch reaches them too, then built as
+upstream builds its image (its `.github/docker/Dockerfile`: the same flags, on
+`GO_VERSION`). Each is dropped once a release carries it.
 
 | Patch | What |
 | --- | --- |
 | [`01-reality-rst.patch`](patches/01-reality-rst.patch) | REALITY passes its target's TCP reset on to the client, as the target sent it. In `github.com/xtls/reality`, as of the version 26.11.9 vendors. |
+| [`02-freedom-dokodemo-rst.patch`](patches/02-freedom-dokodemo-rst.patch) | The same for a `dokodemo-door` handing TCP on through a `freedom` outbound, as a gate in front of REALITY does: a reset from the destination reaches the client as a reset. |
 
 ## Versions
 
