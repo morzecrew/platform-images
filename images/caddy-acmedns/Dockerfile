@@ -27,6 +27,11 @@ RUN xcaddy build --with "github.com/caddy-dns/acmedns@${ACMEDNS_VERSION}"
 
 FROM caddy:${CADDY_VERSION}-alpine
 
+# No Multipath TCP on listeners: Go 1.24+ enables it by default, and on a
+# kernel without the October 2026 fix an IPv4 MPTCP listener can be taken
+# over remotely. Xray turns it off itself since 26.10.31; nothing else here does.
+ENV GODEBUG=multipathtcp=0
+
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
 # The builder leaves the binary cap_net_bind_service=ep. With the effective

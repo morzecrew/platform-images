@@ -36,6 +36,11 @@ RUN CGO_ENABLED=0 go test ./... github.com/morzecrew/platform-images/shared/go/.
 # brings its CA bundle and tzdata current; Xray and its geodata do not.
 FROM gcr.io/distroless/static-debian13:nonroot
 
+# No Multipath TCP on listeners: Go 1.24+ enables it by default, and on a
+# kernel without the October 2026 fix an IPv4 MPTCP listener can be taken
+# over remotely. Xray turns it off itself since 26.10.31; nothing else here does.
+ENV GODEBUG=multipathtcp=0
+
 COPY --from=upstream --chown=0:0 /usr/local/bin/xray /usr/local/bin/xray
 COPY --from=upstream --chown=0:0 /usr/local/share/xray/ /usr/local/share/xray/
 COPY --from=entrypoint /out/xray-entrypoint /usr/local/bin/xray-entrypoint

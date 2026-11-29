@@ -23,6 +23,11 @@ RUN CGO_ENABLED=0 go test ./... \
 # an https:// or socks5+tls:// upstream is checked against.
 FROM gcr.io/distroless/static-debian13:nonroot
 
+# No Multipath TCP on listeners: Go 1.24+ enables it by default, and on a
+# kernel without the October 2026 fix an IPv4 MPTCP listener can be taken
+# over remotely. Xray turns it off itself since 26.10.31; nothing else here does.
+ENV GODEBUG=multipathtcp=0
+
 COPY --from=build /out/proxy-warm /usr/local/bin/proxy-warm
 
 # The program applies the same defaults to a variable set empty.
