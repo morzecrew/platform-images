@@ -44,13 +44,16 @@ fail() {
 	exit 1
 }
 
-# On loopback, out of smoke.sh's range (20000 up to 40017).
+# On loopback, out of smoke.sh's range (20000 up to 40021).
 BASE=$((40100 + $$ % 15000))
 TLS=${BASE} EXIT_A=$((BASE + 1)) EXIT_B=$((BASE + 2)) SUB_A=$((BASE + 3)) SUB_B=$((BASE + 4))
 SRV_A=$((BASE + 5)) SRV_B=$((BASE + 6)) RELAY=$((BASE + 7)) RELAY_HY2=$((BASE + 8)) API=$((BASE + 9))
 # The client's inbounds: a device and a way each.
 PA_R=$((BASE + 10)) PA_H=$((BASE + 11)) PB_R=$((BASE + 12)) PB_H=$((BASE + 13)) LB_R=$((BASE + 14))
 DUP_R=$((BASE + 15)) STRANGER_R=$((BASE + 16))
+# The relay's second Hysteria2 inbound, its certificate from its own seed and
+# its devices' passwords derived under its own key, and two ways to it.
+RELAY_HY2K=$((BASE + 17)) PA_K=$((BASE + 18)) PA_KU=$((BASE + 19))
 # shellcheck disable=SC2054 # the commas are the option's own
 RUN_ARGS=(--network host --userns keep-id:uid=65532,gid=65532)
 
@@ -72,6 +75,8 @@ for m in a b r; do
 done
 hex 32 >"${S}/a_seed"
 hex 32 >"${S}/b_seed"
+hex 32 >"${S}/r_hy2_seed"
+hex 32 >"${S}/r_hy2_key"
 NONCE="$(hex 8)"
 chmod 0400 "${S}/"*
 PBK_A="$(xray_cli "${S}" reality-password /run/secrets/a_key)"
@@ -83,6 +88,7 @@ RID_A="$(xray_cli "${S}" relay-id /run/secrets/a_seed r1 "${NONCE}")"
 RID_B="$(xray_cli "${S}" relay-id /run/secrets/b_seed r1 "${NONCE}")"
 [ "${RID_A}" != "${RID_B}" ] || fail "the relay has one id on two groups"
 RELAY_LINE="relay/1 r1 ${NONCE} relay.test relay.test ${PBK_R} 0a1b none"
+PIN_R="$(xray_cli "${S}" hysteria2-pin /run/secrets/r_hy2_seed relay.test)"
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
 	-keyout "${S}/tls.key" -out "${S}/tls.crt" -subj /CN=relay.test \
@@ -92,6 +98,7 @@ cp "${S}/tls.key" "${S}/tls.crt" "${WORK}/w/"
 
 uuid() { python3 -c 'import uuid; print(uuid.uuid4())'; }
 PHONE_A="$(uuid)" PHONE_B="$(uuid)" TABLET_B="$(uuid)" LAPTOP_B="$(uuid)" STRANGER="$(uuid)"
+AUTH_PA="$(xray_cli "${S}" hysteria2-auth /run/secrets/r_hy2_key "${PHONE_A}")"
 # PHONE_B but for bytes 6 and 7, which Xray ignores: one id to it.
 DUP="${PHONE_B:0:14}4fff${PHONE_B:18}"
 TOK_PA="$(hex 16)" TOK_TB="$(hex 16)"
@@ -160,6 +167,11 @@ cat >"${WORK}/relay/xray.json" <<-EOF
 	   "settings": {"version": 2, "users": {"\$gatewayClients": "hysteria"}},
 	   "streamSettings": {"network": "hysteria", "security": "tls",
 	     "tlsSettings": {"alpn": ["h3"], "certificates": [{"certificateFile": "/run/secrets/tls.crt", "keyFile": "/run/secrets/tls.key"}]},
+	     "hysteriaSettings": {"version": 2, "udpIdleTimeout": 60}}},
+	  {"tag": "devices-hy2k", "listen": "127.0.0.1", "port": ${RELAY_HY2K}, "protocol": "hysteria",
+	   "settings": {"version": 2, "users": {"\$gatewayClients": {"hysteria": "/run/secrets/r_hy2_key"}}},
+	   "streamSettings": {"network": "hysteria", "security": "tls",
+	     "tlsSettings": {"alpn": ["h3"], "rejectUnknownSni": true, "certificates": [{"\$selfSigned": {"seed": "/run/secrets/r_hy2_seed", "name": "relay.test"}}]},
 	     "hysteriaSettings": {"version": 2, "udpIdleTimeout": 60}}}]}
 EOF
 
@@ -173,6 +185,10 @@ reality() { # <tag> <id>
 hy2() { # <tag> <id>
 	printf '{"tag": "%s", "sendThrough": "127.0.0.2", "protocol": "hysteria", "settings": {"version": 2, "address": "127.0.0.1", "port": %s}, "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": "relay.test", "alpn": ["h3"], "certificates": [{"usage": "verify", "certificateFile": "/run/secrets/tls.crt"}]}, "hysteriaSettings": {"version": 2, "auth": "%s"}}}' \
 		"$1" "${RELAY_HY2}" "$2"
+}
+hy2k() { # <tag> <auth>: to the keyed inbound, its certificate pinned
+	printf '{"tag": "%s", "sendThrough": "127.0.0.2", "protocol": "hysteria", "settings": {"version": 2, "address": "127.0.0.1", "port": %s}, "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": "relay.test", "alpn": ["h3"], "pinnedPeerCertSha256": "%s"}, "hysteriaSettings": {"version": 2, "auth": "%s"}}}' \
+		"$1" "${RELAY_HY2K}" "${PIN_R}" "$2"
 }
 ins="" outs="" rules=""
 way() { # <port> <outbound json>
@@ -189,6 +205,8 @@ way "${PB_H}" "$(hy2 pb-h "${PHONE_B}")"
 way "${LB_R}" "$(reality lb-r "${LAPTOP_B}")"
 way "${DUP_R}" "$(reality dup-r "${DUP}")"
 way "${STRANGER_R}" "$(reality stranger-r "${STRANGER}")"
+way "${PA_K}" "$(hy2k pa-k "${AUTH_PA}")"
+way "${PA_KU}" "$(hy2k pa-ku "${PHONE_A}")"
 printf '{"log": {"loglevel": "warning"}, "inbounds": [%s], "outbounds": [%s], "routing": {"rules": [%s]}}\n' \
 	"${ins}" "${outs}" "${rules}" >"${WORK}/client/config.json"
 chmod -R a+rX "${WORK}/relay" "${WORK}/srv-a" "${WORK}/srv-b" "${WORK}/client"
@@ -331,6 +349,8 @@ expect_get "phone@a through the relay by REALITY reaches exit A" "${PA_R}" exit-
 expect_get "phone@a through the relay by Hysteria2 reaches exit A" "${PA_H}" exit-A
 expect_get "phone@b through the relay by REALITY reaches exit B" "${PB_R}" exit-B
 expect_get "phone@b through the relay by Hysteria2 reaches exit B" "${PB_H}" exit-B
+expect_get "phone@a through the relay by Hysteria2, its certificate pinned and its password the relay's own, reaches exit A" "${PA_K}" exit-A
+refused "phone@a's UUID as its password where the relay derives them" "${PA_KU}"
 refused "a device in no list gets nothing" "${STRANGER_R}"
 [ "$(starts)" = 1 ] || fail "Xray restarted to add devices"
 echo "ok: added through the API, with no restart"
@@ -388,12 +408,14 @@ later="$(wc -c <"${WORK}/slow")"
 echo "ok: phone@a's open download is cut (${before} bytes before, ${after} after)"
 refused "phone@a by REALITY after its removal" "${PA_R}"
 refused "phone@a by Hysteria2 after its removal" "${PA_H}"
+refused "phone@a by its derived Hysteria2 password after its removal" "${PA_K}"
 expect_get "phone@b unaffected, from the restart's config" "${PB_R}" exit-B
 expect_get "phone@b by Hysteria2 too" "${PB_H}" exit-B
 
 # Group b's only server down: b gets nothing, never a's exit; a is unaffected.
 list "${LIST_A}" "${PHONE_A} phone ${TOK_PA:0:12}"
 expect_get "phone@a back in" "${PA_R}" exit-A
+expect_get "phone@a back in by its derived Hysteria2 password" "${PA_K}" exit-A
 "${ENGINE}" stop -t 1 "${CTR}-srv-b" >/dev/null
 wait_status "b down, with its devices kept from its last list" "$(row b down "b.test down")"
 refused "phone@b by REALITY with b down" "${PB_R}"

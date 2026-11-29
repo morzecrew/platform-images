@@ -23,7 +23,7 @@ import (
 var (
 	relayNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,24}$`)
 	nonceRE     = regexp.MustCompile(`^[0-9a-f]{16}$`)
-	relaySeedRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	hex64RE     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	pbkRE       = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 	shortIDRE   = regexp.MustCompile(`^[0-9a-f]{1,16}$`)
 	encRE       = regexp.MustCompile(`^(none|mlkem768x25519plus\.[A-Za-z0-9._-]+)$`)
@@ -56,13 +56,17 @@ func listToken(id string) string {
 // readRelaySeed reads a server's relay seed: 64 lowercase hex characters, as
 // morzer's hex generator writes them. The derivation hashes the text, so
 // another case would make other ids.
-func readRelaySeed(name string) (string, error) {
+func readRelaySeed(name string) (string, error) { return readHex64(name, "a relay seed") }
+
+// readHex64 reads a secret of 64 lowercase hex characters, which what names
+// in the error.
+func readHex64(name, what string) (string, error) {
 	s, err := envconf.ReadSecret(name)
 	if err != nil {
 		return "", err
 	}
-	if !relaySeedRE.MatchString(s) {
-		return "", errors.New("does not hold a relay seed: 64 lowercase hex characters and nothing else")
+	if !hex64RE.MatchString(s) {
+		return "", fmt.Errorf("does not hold %s: 64 lowercase hex characters and nothing else", what)
 	}
 	return s, nil
 }

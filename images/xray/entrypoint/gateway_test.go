@@ -343,7 +343,7 @@ func TestGatewayResolves(t *testing.T) {
 	if got := fmt.Sprint(devices[1].(map[string]any)["settings"].(map[string]any)["users"]); got != "[map[auth:"+clientA+" email:phone@a] map[auth:"+clientB+" email:#check@b]]" {
 		t.Errorf("hysteria users %s", got)
 	}
-	if !slices.Equal(gw.inbounds, []gwInbound{{"devices", "vless", "xtls-rprx-vision", 8443}, {"devices-hy2", "hysteria", "", 8448}}) || gw.api != "127.0.0.1:10085" {
+	if !slices.Equal(gw.inbounds, []gwInbound{{"devices", "vless", "xtls-rprx-vision", 8443, ""}, {"devices-hy2", "hysteria", "", 8448, ""}}) || gw.api != "127.0.0.1:10085" {
 		t.Errorf("recorded %+v, %s", gw.inbounds, gw.api)
 	}
 	if len(gw.groups) != 2 || gw.groups[1].legs[0].probe != gwProbeBase+1 {
