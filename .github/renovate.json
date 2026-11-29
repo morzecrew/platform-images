@@ -58,6 +58,13 @@
                 "p1neappleXpress/OpenFlux"
             ],
             "automerge": false
+        },
+        {
+            "description": "An Xray-core release moves XRAY_COMMIT too, which Renovate cannot, so its pull request fails the xray build until a person moves it; the same person drops the patches the release carries, or checks each still applies and is still needed (images/xray/README.md). Never merged on its own.",
+            "matchPackageNames": [
+                "XTLS/Xray-core"
+            ],
+            "automerge": false
         }
     ],
     "customManagers": [

@@ -231,7 +231,7 @@ echo "ok: no upstream placeholder configs, log directory or shell"
 # --- 2. passthrough -----------------------------------------------------------
 
 out="$("${ENGINE}" run --rm "${IMAGE}" version)"
-expect_in "xray is the version the label names (else XRAY_IMAGE_DIGEST is stale)" \
+expect_in "xray is the version the label names" \
 	"${out}" "Xray ${VERSION} ("
 uuid="$("${ENGINE}" run --rm "${IMAGE}" uuid)"
 printf '%s' "${uuid}" | grep -Eqx '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}' ||

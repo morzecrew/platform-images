@@ -2,8 +2,9 @@ name: Follow upstream digest
 
 # Renovate reads xray's and mihomo's versions from GitHub releases, where
 # prereleases are marked, so its pull request moves <P>_VERSION and leaves
-# <P>_IMAGE_DIGEST behind, and the smoke test fails on the version the label
-# names. This puts the new version's index digest on the same branch.
+# <P>_IMAGE_DIGEST behind, and xray's build or mihomo's smoke test fails on the
+# version the label names. This puts the new version's index digest on the same
+# branch.
 #
 # The push is made with a token minted for the follow-digest GitHub App, which
 # holds only Contents: read & write on this repository: a push made with

@@ -4,8 +4,9 @@
 on distroless, a read-only root, secrets read from files that its JSON config
 references, and a healthcheck that sends a request out through Xray itself.
 
-The binary and the geodata are upstream's, copied unchanged out of
-`ghcr.io/xtls/xray-core` pinned by digest; [`XRAY_GEOIP` and
+The binary is built here from the release tag's source, with upstream's Go
+and flags and one patch ([Patches](#patches)). The geodata is upstream's,
+copied unchanged out of `ghcr.io/xtls/xray-core` pinned by digest; [`XRAY_GEOIP` and
 `XRAY_GEOSITE`](#geodata-from-a-url) fetch other geodata at run time. The image adds one static Go binary,
 `/usr/local/bin/xray-entrypoint`, which is the entrypoint. There is no shell.
 
@@ -1017,11 +1018,30 @@ docker run --rm ghcr.io/morzecrew/xray:26.10.31 x25519
 `run` with more arguments passes them to both `xray run -test` and `xray run`,
 after `-confdir`.
 
+## Patches
+
+Applied in the order of their names to the modules the source vendors (`go mod
+vendor`), then built as upstream builds its image (its
+`.github/docker/Dockerfile`: the same flags, on `GO_VERSION`). Each is dropped
+once a release carries it.
+
+| Patch | What |
+| --- | --- |
+| [`01-reality-rst.patch`](patches/01-reality-rst.patch) | REALITY passes its target's TCP reset on to the client, as the target sent it. In `github.com/xtls/reality`, as of the version 26.11.9 vendors. |
+
 ## Versions
 
 `XRAY_VERSION` in [`docker-bake.hcl`](../../docker-bake.hcl) is read from
 GitHub releases rather than image tags, because upstream publishes its
-prereleases as image tags of the same form.
+prereleases as image tags of the same form. A new release is moved by hand,
+and Renovate's pull request never merges on its own:
+
+- `XRAY_COMMIT` moves with the version, in `docker-bake.hcl` and as the
+  Dockerfile's default: `git ls-remote https://github.com/XTLS/Xray-core.git
+  'refs/tags/v<version>*'`, the `^{}` line's commit for an annotated tag, else
+  the tag's own. The build refuses a tag that no longer names it;
+- each patch the release carries is dropped, and each other one must still
+  apply, against the module version the release vendors.
 
 The upstream image is pinned by digest, `XRAY_IMAGE_DIGEST`, because upstream
 rebuilds a tag when a prerelease is promoted and on a manual dispatch, and each
@@ -1033,8 +1053,8 @@ the new version's digest onto its branch, in both `docker-bake.hcl` and the
 `Dockerfile`. A digest is moved only with its version, and only while the
 branch still has the old one, so a tag upstream rebuilds never moves the pin on
 `main`, nor one already on the branch: the digest CI tested, or one pinned
-there by hand, is the one that merges. Until the digest follows, `smoke.sh`
-fails on the version the label names. If upstream has not published the image yet, the
+there by hand, is the one that merges. Until the digest follows, the build
+fails on the version upstream's binary names. If upstream has not published the image yet, the
 workflow fails; rerun it once it has, or move the digest by hand:
 
 ```sh
@@ -1047,8 +1067,10 @@ and tzdata current.
 
 ## Layout
 
-- `Dockerfile`: the upstream stage pinned by digest, the entrypoint build
-  (its tests run there), and the distroless runtime.
+- `Dockerfile`: the upstream release pinned by digest, xray built from its
+  tag's source with `patches/` in place of the release's own, the entrypoint
+  build (its tests run there), and the distroless runtime.
+- `patches/`: see [Patches](#patches).
 - `entrypoint/`: `xray-entrypoint`, standard library only, and its tests,
   which cover every seed, client list and proxy refusal above, and each way
   a `fetch` can end, against a test server and proxy, and check that every
