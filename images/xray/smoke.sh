@@ -693,12 +693,14 @@ echo "ok: fetch goes only through a proxy: a dead one exits 1, none at all 2"
 # $subscription: the outbounds of the Xray config a URL serves, fetched again
 # every XRAY_SUBSCRIPTION_INTERVAL. The probe port goes to a balancer of the
 # subscription's tags; its first config has one freedom outbound to the
-# target, its second one blackhole outbound, its third one Xray refuses.
+# target, its second one blackhole outbound, its third one Xray refuses. The
+# file's first URL is down, so each fetch goes on to its second.
 SUB_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 SECRETS+=("${SUB_TOKEN}")
 serve() { printf '{"outbounds": [%s]}\n' "$1" >"${WORK}/www/${SUB_TOKEN}.json"; }
 serve '{"tag": "sub-a", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:'"${TARGET_PORT}"'", "finalRules": [{"action": "allow"}]}}'
-printf 'http://127.0.0.1:%s/%s.json\n' "${TARGET_PORT}" "${SUB_TOKEN}" >"${WORK}/secrets/subscription_url"
+printf 'http://127.0.0.1:1/%s.json\n# a spare\nhttp://127.0.0.1:%s/%s.json\n' "${SUB_TOKEN}" "${TARGET_PORT}" "${SUB_TOKEN}" \
+	>"${WORK}/secrets/subscription_url"
 mkdir -p "${WORK}/sub"
 cat >"${WORK}/sub/10-local.json" <<EOF
 {"inbounds": [{"listen": "127.0.0.1", "port": ${PROBE_PORT}, "protocol": "http"}],
@@ -729,8 +731,10 @@ wait_sub() {
 run_sub "Xray ${VERSION} started"
 expect_in "the summary names the subscription and its outbounds, not the URL" "${logs}" \
 	"outbounds <- \$subscription /run/secrets/subscription_url 1 outbound(s)"
+expect_in "the URL that is down is named by its line" "${logs}" \
+	"subscription: /run/secrets/subscription_url: line 1: could not be fetched"
 [ "$(via "${PROBE_PORT}")" = 200 ] || fail "the subscription's freedom outbound did not reach the target"
-echo "ok: a \$subscription's outbound carries the balancer's traffic"
+echo "ok: a \$subscription's outbound, from its second URL, carries the balancer's traffic"
 out="$(hc -e XRAY_HEALTHCHECK_PROXY=)" || fail "liveness under the entrypoint: ${out}"
 echo "ok: liveness passes with Xray the entrypoint's child"
 

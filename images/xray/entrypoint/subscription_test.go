@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -257,9 +258,82 @@ func TestRetryFetchesOnlyTheWaitingSubscription(t *testing.T) {
 	}
 }
 
+// A file of several URLs: each tried in turn, from the first on every fetch,
+// and each redacted.
+func TestSubscriptionTriesEachURLInTurn(t *testing.T) {
+	subs, subStale = map[string][]byte{}, map[string]bool{}
+	defer func() { subs, subStale, subsDue = map[string][]byte{}, map[string]bool{}, time.Time{} }()
+	firstStatus, n1 := 503, 0
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n1++
+		w.WriteHeader(firstStatus)
+		_, _ = w.Write([]byte(subConfig))
+	}))
+	defer first.Close()
+	_, second, n2 := subServer(t, 200, subConfig)
+	u1 := first.URL + "/fedcba9876543210fedcba9876543210"
+	f := urlFile(t, "# the preferred one first\n"+u1+"\n\n  "+second+"  ")
+
+	// The first down: the second's outbounds.
+	res, err := subscription(f)
+	if outs, _ := res.Value.([]any); err != nil || len(outs) != 2 || n1 != 1 || *n2 != 1 {
+		t.Fatalf("first down: %v, %v, %d and %d fetches", res.Value, err, n1, *n2)
+	}
+	for _, u := range []string{u1, second} {
+		if !slices.Contains(res.Secrets, u) {
+			t.Errorf("not redacted: %s", u)
+		}
+	}
+
+	// The next fetch starts from the first again, which answers now.
+	firstStatus = 200
+	subsDue = time.Now()
+	refreshSubs(t.TempDir(), t.TempDir(), nil, subSettings{interval: time.Hour})
+	if n1 != 2 || *n2 != 1 {
+		t.Fatalf("the refresh: %d fetches of the first, %d of the second, want 2 and 1", n1, *n2)
+	}
+
+	// All down, at start: the cache, and the error names no URL.
+	t.Setenv("XRAY_SUBSCRIPTION_CACHE", t.TempDir())
+	writeCaches()
+	subs = map[string][]byte{}
+	first.Close()
+	gone, down, _ := subServer(t, 200, subConfig)
+	gone.Close()
+	if err := os.WriteFile(f, []byte(u1+"\n"+down+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	us, _ := subscriptionURLs(f)
+	if _, err := get(f, us, nil); err == nil || err.Error() != "none of its 2 URLs served a config" {
+		t.Fatalf("all down: %v", err)
+	}
+	if res, err := subscription(f); err != nil || res.Note != "2 outbound(s)" || !subStale[f] {
+		t.Fatalf("all down, from the cache: %q, %v", res.Note, err)
+	}
+}
+
 func TestSubscriptionURLAndSettings(t *testing.T) {
-	if _, err := subscriptionURL(urlFile(t, "ftp://x/y")); err == nil || strings.Contains(err.Error(), "ftp") {
-		t.Fatalf("ftp: %v", err)
+	// One URL fails as it always has, with no line number.
+	_, one, _ := subServer(t, 404, "")
+	us, err := subscriptionURLs(urlFile(t, one))
+	if err != nil || len(us) != 1 || us[0].url != one {
+		t.Fatalf("one URL: %v, %v", us, err)
+	}
+	if _, err := get("f", us, nil); err == nil || err.Error() != "answered 404 Not Found" {
+		t.Fatalf("one URL down: %v", err)
+	}
+	// A line refused is named by its number, never by what it holds.
+	many := strings.Repeat("https://sub.example.net/0123456789abcdef\n", subMaxURLs+1)
+	for _, c := range []struct{ file, want string }{
+		{"ftp://x/y", "line 1: not an http or https URL"},
+		{"# comment\nhttps://sub.example.net/0123456789abcdef\n\nsub.example.net/0123456789abcdef", "line 4: not an http or https URL"},
+		{many, fmt.Sprintf("line %d: URL %d, where %d is the most", subMaxURLs+1, subMaxURLs+1, subMaxURLs)},
+		{"\n# none\n", "does not hold an http or https URL"},
+	} {
+		_, err := subscriptionURLs(urlFile(t, c.file))
+		if err == nil || err.Error() != c.want || strings.Contains(err.Error(), "0123456789abcdef") {
+			t.Errorf("%.30q: %v, want %q", c.file, err, c.want)
+		}
 	}
 	for _, c := range []struct{ interval, proxy, want string }{
 		{"1h", "", ""},

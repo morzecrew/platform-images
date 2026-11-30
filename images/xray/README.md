@@ -82,7 +82,7 @@ of these. Everything else in the config stays as written.
 | `{"$proxy": "/abs/path"}` | a socks or http outbound's `settings`, split from the `[user:pass@]host:port` in the file (see below) |
 | `{"$wireguard": "/abs/path"}` | a wireguard outbound's `settings`, from the wg-quick client config in the file (see below) |
 | `{"$upstreams": "/abs/path"}` | an `outbounds` array, one socks, http or wireguard outbound per line of the file (see below) |
-| `{"$subscription": "/abs/path"}` | the `outbounds` array of the Xray config the URL in the file serves, kept current (see below) |
+| `{"$subscription": "/abs/path"}` | the `outbounds` array of the Xray config the first URL in the file to answer serves, kept current (see below) |
 | `{"$gateway": {"servers": "/abs/path", …}}` | a whole config: a dotdash relay's inbounds, outbounds, routing and observatory to its server groups (see below) |
 | `{"$gatewayClients": "vless"}`, `"hysteria"`, `{"hysteria": …}` | a device inbound's `clients` or `users`: the gateway's devices, with `{"hysteria": …}` their passwords derived under that key (see below) |
 | `{"$canary": {"targets": "/abs/path", "udp_target": …}}` | a whole config: a dotdash canary's inbounds, outbounds and routing, checking each target its file names on each transport the target's line names (see below) |
@@ -544,7 +544,7 @@ the URL:
 ## A subscription's outbounds
 
 `{"$subscription": "/run/secrets/subscription_url"}` resolves to the
-`outbounds` array of the Xray config the `http` or `https` URL in the file
+`outbounds` array of the Xray config an `http` or `https` URL in the file
 serves, as an app's "custom config" subscription does. The rest of what that
 config holds (its inbounds, routing, DNS) is not used: the local config keeps
 those, and routes to the subscription's outbounds by tag, through a balancer
@@ -555,30 +555,44 @@ whose selector is their prefix. Put it in a file of its own, as
 {"outbounds": {"$subscription": "/run/secrets/subscription_url"}}
 ```
 
-The URL is fetched at start, and again every `XRAY_SUBSCRIPTION_INTERVAL`,
-through `XRAY_SUBSCRIPTION_PROXY` when it is set (an inbound of this Xray, so
-the subscription comes through the tunnel where only the tunnel gets through)
-and directly when that fails. When the outbounds changed, the whole source is
-resolved again and tested with `xray run -test` in a directory beside the
-running config. Xray restarts on it only if it passes; otherwise it keeps the
-config it runs, and says so. With a subscription, the entrypoint stays as
-Xray's parent: it passes `SIGTERM` and `SIGINT` on, and Xray's own exit ends
-the container with Xray's status.
+The file names one URL, or up to 16, one a line, for one subscription that
+several hosts serve; blank lines and `#` comments are skipped:
 
-- **At start, unreachable.** The copy in `XRAY_SUBSCRIPTION_CACHE`, the last
-  outbounds `xray run -test` passed, kept as `<file name>.json` there (two
-  subscriptions whose files share a name are refused). With no
-  cache, the array is empty, so Xray starts on the rest of the config alone.
-  Either way the URL is tried every 30 seconds until it answers, and every
-  interval from then on. A local config whose first outbound blocks fails
-  closed until then.
+```text
+# the preferred host first
+https://sub-a.example.net/<token>
+https://sub-b.example.net/<token>
+```
+
+The URLs are fetched at start, and again every `XRAY_SUBSCRIPTION_INTERVAL`:
+each fetch tries them in turn, from the first every time, as the preferred
+one, and takes the first that serves a config. Each goes through
+`XRAY_SUBSCRIPTION_PROXY` when it is set (an inbound of this Xray, so the
+subscription comes through the tunnel where only the tunnel gets through) and
+directly when that fails. The file is read again on each fetch, so a URL
+added there or taken out counts from the next one. When the outbounds
+changed, the whole source is resolved again and tested with `xray run -test`
+in a directory beside the running config. Xray restarts on it only if it
+passes; otherwise it keeps the config it runs, and says so. With a
+subscription, the entrypoint stays as Xray's parent: it passes `SIGTERM` and
+`SIGINT` on, and Xray's own exit ends the container with Xray's status.
+
+- **At start, unreachable.** When no URL answers: the copy in
+  `XRAY_SUBSCRIPTION_CACHE`, the last outbounds `xray run -test` passed, kept
+  as `<file name>.json` there (two subscriptions whose files share a name are
+  refused). With no cache, the array is empty, so Xray starts on the rest of
+  the config alone. Either way the URLs are tried every 30 seconds until one
+  answers, and every interval from then on. A local config whose first
+  outbound blocks fails closed until then.
 - **What is accepted.** A `200` with at most 4 MiB of JSON, an object whose
   `outbounds` array holds at least one object with a `protocol`. A redirect is
-  not followed. Anything else keeps what Xray has.
-- **Nothing shown.** The URL's path is the credential: errors and the summary
-  name the file, never the URL. Every string in the outbounds, but their
-  `protocol`, `network`, `security`, `flow`, `fingerprint`, `mode`, `tag` and
-  `type`, is redacted from Xray's output.
+  not followed. Anything else is a URL that failed: the next one is tried,
+  and with none left Xray keeps what it has.
+- **Nothing shown.** A URL's path is the credential: errors and the summary
+  name the file, and a URL by its line, never the URL. A line that is not an
+  `http` or `https` URL, or a 17th URL, is refused by its number. Every string
+  in the outbounds, but their `protocol`, `network`, `security`, `flow`,
+  `fingerprint`, `mode`, `tag` and `type`, is redacted from Xray's output.
 
 ## A dotdash relay's gateway
 
