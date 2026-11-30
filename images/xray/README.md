@@ -77,12 +77,14 @@ of these. Everything else in the config stays as written.
 | `{"$vlessClients": "/abs/path"}` | a VLESS inbound's `clients` array, one client per line of the file (see below) |
 | `{"$vlessClients": {"devices": …, "relays": …, "seed": …}}` | the same, and one client per dotdash relay, its id derived from the seed (see below) |
 | `{"$hysteriaUsers": "/abs/path"}` | a Hysteria2 inbound's `users` array, from the same file (see below) |
+| `{"$hysteriaUsers": {"clients": …, "key": …}}` | the same, each device's password derived from its id under the key (see below) |
+| `{"$selfSigned": {"seed": …, "name": …}}` | an element of `tlsSettings.certificates`: a certificate and key derived from the seed for the name, the same everywhere (see below) |
 | `{"$proxy": "/abs/path"}` | a socks or http outbound's `settings`, split from the `[user:pass@]host:port` in the file (see below) |
 | `{"$wireguard": "/abs/path"}` | a wireguard outbound's `settings`, from the wg-quick client config in the file (see below) |
 | `{"$upstreams": "/abs/path"}` | an `outbounds` array, one socks, http or wireguard outbound per line of the file (see below) |
 | `{"$subscription": "/abs/path"}` | the `outbounds` array of the Xray config the URL in the file serves, kept current (see below) |
 | `{"$gateway": {"servers": "/abs/path", …}}` | a whole config: a dotdash relay's inbounds, outbounds, routing and observatory to its server groups (see below) |
-| `{"$gatewayClients": "vless"}`, `"hysteria"` | a device inbound's `clients` or `users`: the gateway's devices (see below) |
+| `{"$gatewayClients": "vless"}`, `"hysteria"`, `{"hysteria": …}` | a device inbound's `clients` or `users`: the gateway's devices, with `{"hysteria": …}` their passwords derived under that key (see below) |
 
 ```json
 "settings": {
@@ -119,9 +121,10 @@ file, the JSON path and the referenced path, never a value.
   checks the shared `_FILE` contract makes.
 - An object holding `$file`, `$vlessDecryption`, `$vlessClients`,
   `$hysteriaUsers`, `$proxy`, `$wireguard` or `$upstreams` and any other key, or a path that is not an absolute path in a string
-  (`$vlessClients` also takes [an object](#a-servers-relays), and `$gateway`
-  and `$gatewayClients` take [no path](#a-dotdash-relays-gateway), with their
-  own checks). A near miss would otherwise reach Xray as a literal.
+  (`$vlessClients` also takes [an object](#a-servers-relays), and so does
+  [`$hysteriaUsers`](#hysteria2-passwords-from-a-key); `$gateway`,
+  `$gatewayClients` and [`$selfSigned`](#a-certificate-from-a-seed) take no
+  path, with their own checks). A near miss would otherwise reach Xray as a literal.
 - A seed file that is not exactly 128 hex characters.
 - A client list with a line it refuses (see below).
 - A proxy file that is not one `[user:pass@]host:port` (see below).
@@ -208,6 +211,32 @@ Each of these exits 78. The message names the line, never an id:
 
 The summary shows the count, not the ids, and the ids are redacted from
 `xray run -test` output like every other resolved value.
+
+### Hysteria2 passwords from a key
+
+`$hysteriaUsers` also takes an object naming the clients file and a key. Each
+device's `auth` is then a password derived from its id under that key, in
+place of the id:
+
+```json
+"settings": {"version": 2, "users": {"$hysteriaUsers": {"clients": "/run/secrets/vless_clients", "key": "/run/secrets/hysteria2_key"}}}
+```
+
+- **The password** is the first 32 hex characters of
+  `sha256("<key>:hysteria2:<id>")`, the key as its file holds it and the id
+  lowercase, as dotdash derives a subscription token.
+  [`hysteria2-auth`](#a-devices-hysteria2-password) prints one, and
+  [`testdata/hysteria2.json`](entrypoint/testdata/hysteria2.json) holds the
+  vectors.
+- A Hysteria2 login is then good on the machines that hold that key alone,
+  and is never the device's VLESS id: whoever reads it, as a machine that
+  completes Hysteria2's TLS can, gets no VLESS login and no Hysteria2 login
+  elsewhere. A new key moves every device to a new password.
+- The key file holds 64 lowercase hex characters, the form morzer's `hex`
+  generator writes, and nothing else; any other exits 78, as does an object
+  with a key other than `clients` and `key`, or either not an absolute path.
+- The summary names both files and counts the users. Ids and passwords are
+  redacted.
 
 ### A server's relays
 
@@ -631,6 +660,11 @@ names: `internal` keeps devices from asking.
 or `"hysteria"` in a Hysteria2 inbound's `settings.users`: the gateway's
 devices, each named `<device>@<group>`, none at the first start. The inbound's
 `settings.flow` gives a VLESS client its flow, as for `$vlessClients`.
+`{"hysteria": "/run/secrets/hysteria2_key"}` in a Hysteria2 inbound's
+`settings.users` gives each device the password derived from its id under the
+relay's own key, as [`$hysteriaUsers`'s object form](#hysteria2-passwords-from-a-key)
+does on a server; the agent adds the devices it learns of by those passwords
+too. The lists the relay fetches stay as they are.
 
 ### The agent
 
@@ -750,8 +784,10 @@ is on the line:
   `statsUserOnline` at level 0, taking the file Xray takes each from: the last
   in name order.
 - `$gatewayClients` with no `$gateway`; a word other than `vless` and
-  `hysteria`; anywhere but a VLESS inbound's `settings.clients` or a Hysteria2
-  inbound's `settings.users`, of an inbound with a tag and a port.
+  `hysteria`; an object other than `{"hysteria": <absolute path>}`, or one
+  whose key file is not 64 lowercase hex characters; anywhere but a VLESS
+  inbound's `settings.clients` or a Hysteria2 inbound's `settings.users`
+  (an object only there), of an inbound with a tag and a port.
 - `XRAY_GATEWAY_INTERVAL` under a second; an `XRAY_GATEWAY_STATUS` that is
   not an absolute path, in a directory in or around `XRAY_SOURCE_DIR` or
   `XRAY_RUNTIME_DIR` (Xray would read it there as config), or whose
@@ -839,6 +875,83 @@ nonce outside its shape, a missing argument, or a first argument that is
 not an absolute path (and so may be the seed itself, which is not repeated)
 exits 2. Where the relay fetches its device list is the first 32 hex
 characters of `sha256("<relay id>:list")`, which the vectors carry too.
+
+## A certificate from a seed
+
+`{"$selfSigned": {"seed": "/run/secrets/hysteria2_seed", "name": "example.com"}}`,
+an element of a TLS inbound's `certificates`, resolves to a certificate and its
+key for that name, inline as Xray takes them (`certificate` and `key`, a PEM
+line an element). Both derive from the seed and the name alone, so the same
+pair gives the same certificate, byte for byte, on every machine and every
+start, and its pin can be worked out wherever the seed is. Every server of a
+group that shares a seed can print its siblings' pins from their names, and
+devices pin the certificate in place of trusting a CA, so a key for the site's
+name that another machine holds, such as a shared wildcard, can't stand in for
+it.
+
+```json
+"streamSettings": {"network": "hysteria", "security": "tls",
+  "tlsSettings": {"alpn": ["h3"], "rejectUnknownSni": true,
+                  "certificates": [{"$selfSigned": {"seed": "/run/secrets/hysteria2_seed", "name": "example.com"}}]}}
+```
+
+- **The key** is ECDSA P-256: the scalar is
+  `(HKDF-SHA256(seed, no salt, "selfSigned/1 key:<name>", 40 bytes) mod (n − 1)) + 1`,
+  FIPS 186-5's way from extra bits to a key. Not Ed25519: Xray's Hysteria2
+  client parrots Chrome's hello unless told not to, and that offers no
+  Ed25519 signature, so the handshake would fail.
+- **The certificate** is self-signed, X.509 v3: the name as its subject's CN
+  and its one DNS SAN (Xray matches a hello with no SNI against an empty CN),
+  a serial from the same HKDF under `"selfSigned/1 serial:<name>"`, valid from
+  2026-01-01 to 9999-12-31 23:59:59 UTC (RFC 5280's "no well-defined
+  expiration date"), for server auth, not a CA, signed with SHA-256 by RFC
+  6979's deterministic ECDSA. There is nothing random in it.
+- **The pin** is the SHA-256 of its DER in lowercase hex, the form Xray's
+  `pinnedPeerCertSha256` and share links' `pinSHA256` take, which the summary
+  shows. [`hysteria2-pin`](#a-certificates-pin) prints it.
+  [`testdata/hysteria2.json`](entrypoint/testdata/hysteria2.json) holds the
+  certificates a separate implementation made from the spec there, DER and
+  all, which the image's build checks byte for byte, so a Go release that
+  encoded one otherwise could not move a pin unseen.
+- The seed is as secret as the private keys of every name it serves: share it
+  only among machines that already trust each other, as a group's servers do.
+  It is 64 lowercase hex characters, morzer's `hex` generator's form. The name
+  is a DNS name, lowercased first, so either case gives the one certificate.
+- The private key's lines are redacted from Xray's output.
+
+Each of these exits 78: a seed file that is not 64 lowercase hex characters,
+or fails the `$file` checks; a name that is not a DNS name (an address, a
+wildcard, a trailing dot, or not a string); an object with a key other than
+`seed` and `name`, or a `seed` that is not an absolute path.
+
+### A certificate's pin
+
+`xray-entrypoint hysteria2-pin <seed file> <name>` prints the pin of the
+certificate `$selfSigned` makes from that seed for that name, plus a newline
+and nothing else, for the tasks that print devices' links.
+
+```sh
+docker run --rm -v ./secrets/hysteria2_seed:/run/secrets/hysteria2_seed:ro \
+  ghcr.io/morzecrew/xray:26.11.9 hysteria2-pin /run/secrets/hysteria2_seed example.com
+```
+
+### A device's Hysteria2 password
+
+`xray-entrypoint hysteria2-auth <key file> <uuid>` prints the password
+`$hysteriaUsers`'s and `$gatewayClients`'s object forms give that device
+under that key, for its links. The id is lowercased first. It is an argument,
+so it shows in the host's `ps` while the command runs; the derivation is one
+`sha256sum` in a shell, which a task may run itself instead.
+
+```sh
+docker run --rm -v ./secrets/hysteria2_key:/run/secrets/hysteria2_key:ro \
+  ghcr.io/morzecrew/xray:26.11.9 hysteria2-auth /run/secrets/hysteria2_key 3f2c1f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f
+```
+
+For both, a seed or key file that is not 64 lowercase hex characters exits
+78; a name that is not a DNS name, an id that is not a UUID, a missing
+argument, or a first argument that is not an absolute path (and so may be the
+secret itself, which is not repeated) exits 2.
 
 ## REALITY public key
 
@@ -1006,7 +1119,8 @@ and in the healthcheck's output.
 ## Other commands
 
 Any first argument other than `run`, `healthcheck`, `fetch`,
-`vless-encryption`, `reality-password`, `relay-id` or `gateway-status` goes straight to `xray`, so
+`vless-encryption`, `reality-password`, `relay-id`, `hysteria2-pin`,
+`hysteria2-auth` or `gateway-status` goes straight to `xray`, so
 upstream's tools work:
 
 ```sh
@@ -1083,14 +1197,19 @@ and tzdata current.
   which the derivation must reproduce. `testdata/relay-id.json` holds relay
   ids and list tokens a separate Python implementation computed: `relay-id`
   must reproduce them, and so must dotdash's server and manager, which test
-  their own against a copy.
+  their own against a copy. `testdata/hysteria2.json` holds `$selfSigned`'s
+  certificates, DER, key and pin, and Hysteria2 passwords, which another
+  Python implementation computed from the spec it carries.
 - `smoke.sh`: rootless Podman. Covers the references, the seeded key pair end
   to end, both client-side commands against upstream's own derivation, a socks
   and an http upstream with a password holding `:` and `@`, the healthcheck,
   `fetch` through the probe inbound and through a dead proxy, the refusals an
   operator is most likely to meet, and the absence of every secret from the
-  output, and that Xray takes each shape of a gateway's config; then
-  `smoke-gateway.sh`.
+  output, and that Xray takes each shape of a gateway's config; a Hysteria2
+  client pinned to `hysteria2-pin`'s pin, with `hysteria2-auth`'s password,
+  getting through to a `$selfSigned` certificate and `$hysteriaUsers`'s
+  object form, while the device's UUID as its password, or the pin of the
+  seed's certificate for another name, does not; then `smoke-gateway.sh`.
 - `smoke-gateway.sh`: a gateway end to end, on loopback, with no image but
   this one: a relay in front of two stand-in server groups, each an Xray of
   this image letting the relay in by its derived id, with its own exit and,
@@ -1098,7 +1217,9 @@ and tzdata current.
   through the API by REALITY and Hysteria2 with no restart, reach their own
   group's exit and subscriptions, and are kept from the internal names; a
   device added gets in; an id two groups share is dropped from both; one
-  removed while connected restarts Xray and loses its open download; a group
+  removed while connected restarts Xray and loses its open download; a
+  device gets in by Hysteria2 to an inbound of the relay's own certificate and
+  key, pinned and by its derived password, and not by its UUID; a group
   whose server is down, also before the first round, or answers it has no
   list, gets nothing while the other is unaffected. Each refusal is checked
   to have reached the client, beside a request known to work. It needs the

@@ -32,6 +32,10 @@ PROBE_UP0_PORT=$((BASE + 14))
 PROBE_UP1_PORT=$((BASE + 15))
 PROBE_UP2_PORT=$((BASE + 16))
 PROBE_R_PORT=$((BASE + 17))
+HY2_PORT=$((BASE + 18))
+PROBE_H_PORT=$((BASE + 19))
+PROBE_HU_PORT=$((BASE + 20))
+PROBE_HP_PORT=$((BASE + 21))
 HTTPD_PID=""
 TLSD_PID=""
 ALL_OUTPUT=""
@@ -107,14 +111,22 @@ RUN_ARGS=(--network host --userns keep-id:uid=65532,gid=65532)
 #   only the tunnel routes; the inbound hands it to a direct outbound that
 #   redirects it to the target, since Xray's userspace stack will not carry a
 #   loopback destination through the tunnel. A 2xx proves the pair;
+# - a Hysteria2 inbound whose certificate is a $selfSigned reference and whose
+#   users are $hysteriaUsers's object form, each device's password derived
+#   under a key. Three probes connect to it: pinned to the pin hysteria2-pin
+#   printed, with the first client's password hysteria2-auth printed, so a 2xx
+#   proves the certificate served and the password; with the client's UUID as
+#   its password; and pinned to the certificate the same seed gives another
+#   name. Neither of the last two may get through;
 # - a direct outbound, allowed to reach loopback, where the probe's target is.
 #   Xray's default blocks private addresses for a proxied user;
 # - geoip and geosite rules, so -test fails if Xray cannot find and load the
 #   copied geodata where it looks by default.
 #
-#   config <dir> [id-json] [seeded-decryption-json] [clients-json] [socks-settings-json] [wireguard-settings-json]
+#   config <dir> [id-json] [seeded-decryption-json] [clients-json] [socks-settings-json] [wireguard-settings-json] [certificate-json]
 config() {
-	local id="${2:-}" seeded="${3:-}" clients="${4:-}" upstream="${5:-}" wireguard="${6:-}"
+	local id="${2:-}" seeded="${3:-}" clients="${4:-}" upstream="${5:-}" wireguard="${6:-}" certificate="${7:-}"
+	[ -n "${certificate}" ] || certificate="{\"\$selfSigned\": {\"seed\": \"/run/secrets/hy2_seed\", \"name\": \"${HY2_NAME}\"}}"
 	[ -n "${id}" ] || id='{"$file": "/run/secrets/vless_uuid"}'
 	[ -n "${seeded}" ] || seeded='{"$vlessDecryption": "/run/secrets/vless_seed"}'
 	[ -n "${clients}" ] || clients='{"$vlessClients": "/run/secrets/vless_clients"}'
@@ -122,6 +134,10 @@ config() {
 	[ -n "${wireguard}" ] || wireguard='{"$wireguard": "/run/secrets/wg_conf"}'
 	local reality_client='{"serverName": "reality.test", "password": {"$file": "/run/secrets/reality_password"}, "shortId": "", "fingerprint": "chrome"}'
 	local account='{"user": {"$file": "/run/secrets/proxy_user"}, "pass": {"$file": "/run/secrets/proxy_pass"}}'
+	hy2_client() { # <tag> <auth-json> <pin>
+		printf '{"tag": "%s", "protocol": "hysteria", "settings": {"version": 2, "address": "127.0.0.1", "port": %s}, "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": "%s", "alpn": ["h3"], "pinnedPeerCertSha256": "%s"}, "hysteriaSettings": {"version": 2, "auth": %s}}}' \
+			"$1" "${HY2_PORT}" "${HY2_NAME}" "$3" "$2"
+	}
 	mkdir -p "$1"
 	cat >"$1/10-xray.json" <<-EOF
 		{
@@ -155,7 +171,15 @@ config() {
 		    {"tag": "probe-wg", "listen": "127.0.0.1", "port": ${PROBE_WG_PORT}, "protocol": "http"},
 		    {"tag": "probe-up0", "listen": "127.0.0.1", "port": ${PROBE_UP0_PORT}, "protocol": "http"},
 		    {"tag": "probe-up1", "listen": "127.0.0.1", "port": ${PROBE_UP1_PORT}, "protocol": "http"},
-		    {"tag": "probe-up2", "listen": "127.0.0.1", "port": ${PROBE_UP2_PORT}, "protocol": "http"}
+		    {"tag": "probe-up2", "listen": "127.0.0.1", "port": ${PROBE_UP2_PORT}, "protocol": "http"},
+		    {"tag": "hy2", "listen": "127.0.0.1", "port": ${HY2_PORT}, "protocol": "hysteria",
+		     "settings": {"version": 2, "users": {"\$hysteriaUsers": {"clients": "/run/secrets/vless_clients", "key": "/run/secrets/hy2_key"}}},
+		     "streamSettings": {"network": "hysteria", "security": "tls",
+		                        "tlsSettings": {"alpn": ["h3"], "rejectUnknownSni": true, "certificates": [${certificate}]},
+		                        "hysteriaSettings": {"version": 2}}},
+		    {"tag": "probe-h", "listen": "127.0.0.1", "port": ${PROBE_H_PORT}, "protocol": "http"},
+		    {"tag": "probe-hu", "listen": "127.0.0.1", "port": ${PROBE_HU_PORT}, "protocol": "http"},
+		    {"tag": "probe-hp", "listen": "127.0.0.1", "port": ${PROBE_HP_PORT}, "protocol": "http"}
 		  ],
 		  "outbounds": [
 		    {"tag": "direct", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}},
@@ -179,7 +203,10 @@ config() {
 		    {"tag": "to-r", "protocol": "vless",
 		     "settings": {"vnext": [{"address": "127.0.0.1", "port": ${CLIENTS_PORT},
 		                             "users": [{"id": {"\$file": "/run/secrets/relay_id"}, "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
-		     "streamSettings": {"network": "raw", "security": "reality", "realitySettings": ${reality_client}}}
+		     "streamSettings": {"network": "raw", "security": "reality", "realitySettings": ${reality_client}}},
+		    $(hy2_client to-h '{"$file": "/run/secrets/hy2_auth"}' "${HY2_PIN}"),
+		    $(hy2_client to-hu '{"$file": "/run/secrets/vless_uuid"}' "${HY2_PIN}"),
+		    $(hy2_client to-hp '{"$file": "/run/secrets/hy2_auth"}' "${HY2_OTHER_PIN}")
 		  ],
 		  "routing": {"rules": [
 		    {"inboundTag": ["probe"], "outboundTag": "to-seeded"},
@@ -193,6 +220,9 @@ config() {
 		    {"inboundTag": ["probe-up0"], "outboundTag": "upstream-0"},
 		    {"inboundTag": ["probe-up1"], "outboundTag": "upstream-b1"},
 		    {"inboundTag": ["probe-up2"], "outboundTag": "upstream-b2"},
+		    {"inboundTag": ["probe-h"], "outboundTag": "to-h"},
+		    {"inboundTag": ["probe-hu"], "outboundTag": "to-hu"},
+		    {"inboundTag": ["probe-hp"], "outboundTag": "to-hp"},
 		    {"ip": ["geoip:private"], "outboundTag": "direct"},
 		    {"domain": ["geosite:private"], "outboundTag": "direct"}
 		  ]}
@@ -287,6 +317,17 @@ print(v["seed"], v["name"], v["nonce"], v["id"])' "$(dirname "$0")/entrypoint/te
 printf '%s\n' "${RELAY_SEED}" >"${WORK}/secrets/relay_seed"
 RELAY_LINE="relay/1 ${RELAY_NAME} ${RELAY_NONCE} relay.test relay.test $(printf 'P%.0s' $(seq 43)) 0a1b none xhttp=0a1b2c"
 printf '# One relay per line, as its relay-entry task prints it\n%s\n' "${RELAY_LINE}" >"${WORK}/secrets/relays"
+# Hysteria2's seed and key, as vectors of testdata/hysteria2.json have them:
+# the image's hysteria2-pin and hysteria2-auth must print what a separate
+# implementation computed there. HY2_OTHER_PIN is the same seed's certificate
+# for another name, as a sibling server's.
+read -r HY2_SEED HY2_NAME HY2_PIN HY2_OTHER_PIN HY2_KEY HY2_VECTOR_ID HY2_VECTOR_AUTH < <(python3 -c 'import json, sys
+v = json.load(open(sys.argv[1]))
+c, o, a = v["certificates"][1], v["certificates"][2], v["auth"][1]
+assert c["seed"] == o["seed"] and c["name"] != o["name"]
+print(c["seed"], c["name"], c["pin"], o["pin"], a["key"], a["id"], a["auth"])' "$(dirname "$0")/entrypoint/testdata/hysteria2.json")
+printf '%s\n' "${HY2_SEED}" >"${WORK}/secrets/hy2_seed"
+printf '%s\n' "${HY2_KEY}" >"${WORK}/secrets/hy2_key"
 # Refused: a relay line of today's format, with no tag.
 printf 'relay.test relay.test %s 0a1b none\n' "$(printf 'P%.0s' $(seq 43))" >"${WORK}/secrets/relays_legacy"
 # An upstream's user and password, which its inbounds read as two files and
@@ -374,6 +415,22 @@ echo "ok: relay-id prints the id of testdata/relay-id.json"
 printf '%s\n' "${relay_id}" >"${WORK}/secrets/relay_id"
 chmod 0400 "${WORK}/secrets/relay_id"
 client_refuses relay-id seed_127 "${RELAY_NAME}" "${RELAY_NONCE}"
+
+for _ in 1 2; do
+	pin="$(client_value hysteria2-pin /run/secrets/hy2_seed "${HY2_NAME}")"
+	[ "${pin}" = "${HY2_PIN}" ] || fail "hysteria2-pin printed ${pin}, not the pin testdata/hysteria2.json holds"
+done
+echo "ok: hysteria2-pin prints the pin of testdata/hysteria2.json, run after run"
+[ "$(client_value hysteria2-auth /run/secrets/hy2_key "${HY2_VECTOR_ID^^}")" = "${HY2_VECTOR_AUTH}" ] ||
+	fail "hysteria2-auth printed another password than testdata/hysteria2.json holds"
+echo "ok: hysteria2-auth prints the password of testdata/hysteria2.json"
+# The first client's password, which the pinned Hysteria2 client logs in with.
+HY2_AUTH="$(client_value hysteria2-auth /run/secrets/hy2_key "${uuid}")"
+printf '%s\n' "${HY2_AUTH}" >"${WORK}/secrets/hy2_auth"
+chmod 0400 "${WORK}/secrets/hy2_auth"
+SECRETS+=("${HY2_SEED}" "${HY2_KEY}" "${HY2_AUTH}")
+client_refuses hysteria2-pin seed_127 "${HY2_NAME}"
+client_refuses hysteria2-auth seed_127 "${uuid}"
 
 password="$(client_value reality-password /run/secrets/reality_key)"
 ALL_OUTPUT+="${password}"
@@ -485,6 +542,10 @@ expect_in "summary shows the WireGuard peer's endpoint" "${logs}" \
 	"outbounds[7].settings <- \$wireguard /run/secrets/wg_conf 127.0.0.1:${WG_PORT}   (/etc/xray/10-xray.json)"
 expect_in "summary lists the upstreams by tag, name and endpoint, the pinned one first" "${logs}" \
 	"outbounds <- \$upstreams /run/secrets/upstreams upstream-0 (isp-http) http 127.0.0.1:${UP_HTTP_PORT}, upstream-b1 (isp-socks) socks 127.0.0.1:${UP_SOCKS_PORT}, upstream-b2 (home) wireguard 127.0.0.1:${WG_PORT}   (/etc/xray/20-upstreams.json)"
+expect_in "summary shows the certificate's seed, name and pin" "${logs}" \
+	"inbounds[16].streamSettings.tlsSettings.certificates[0] <- \$selfSigned /run/secrets/hy2_seed for ${HY2_NAME}, pin ${HY2_PIN}   (/etc/xray/10-xray.json)"
+expect_in "summary counts the Hysteria2 users and names their key" "${logs}" \
+	"inbounds[16].settings.users <- \$hysteriaUsers /run/secrets/vless_clients, their passwords derived under /run/secrets/hy2_key (2 clients)   (/etc/xray/10-xray.json)"
 
 # --- 4. one client per device -------------------------------------------------
 
@@ -496,6 +557,15 @@ via() {
 [ "$(via "${PROBE_A_PORT}")" = 200 ] || fail "the first client did not connect over REALITY + Vision"
 [ "$(via "${PROBE_B_PORT}")" = 200 ] || fail "the named client did not connect over REALITY + Vision"
 echo "ok: both clients in the list connect through one REALITY + Vision inbound"
+
+[ "$(via "${PROBE_H_PORT}")" = 200 ] || fail "the Hysteria2 client pinned to hysteria2-pin's pin, with hysteria2-auth's password, did not get through"
+echo "ok: a Hysteria2 client pinned to hysteria2-pin's pin, with hysteria2-auth's password, gets through"
+code="$(via "${PROBE_HU_PORT}")"
+[ "${code}" != 200 ] || fail "the device's UUID logs in to Hysteria2 where the passwords are derived"
+echo "ok: the device's UUID is refused as its Hysteria2 password (${code})"
+code="$(via "${PROBE_HP_PORT}")"
+[ "${code}" != 200 ] || fail "a client pinned to the certificate of another name got through"
+echo "ok: a client pinned to the seed's certificate for another name is refused (${code})"
 
 # Revoked by deleting its line and restarting. What is left is a bare UUID and
 # a newline, which is how morzer's uuid generator writes the file.
@@ -911,6 +981,13 @@ for case in "a name with a space:three_fields:line 2: the field after the name i
 	refuse "a client list with ${label}" \
 		"inbounds[3].settings.clients: /run/secrets/${file} ${needle}" "${WORK}/${file}"
 done
+
+config "${WORK}/hy2_address" "" "" "" "" "" '{"$selfSigned": {"seed": "/run/secrets/hy2_seed", "name": "192.0.2.1"}}'
+refuse "a certificate from a seed for an address" \
+	'inbounds[16].streamSettings.tlsSettings.certificates[0]: "name" of "$selfSigned" is not a DNS name' "${WORK}/hy2_address"
+config "${WORK}/hy2_short" "" "" "" "" "" '{"$selfSigned": {"seed": "/run/secrets/seed_127", "name": "example.com"}}'
+refuse "a certificate from a seed of 127 hex characters" \
+	"inbounds[16].streamSettings.tlsSettings.certificates[0]: /run/secrets/seed_127 does not hold a seed: 64 lowercase hex characters" "${WORK}/hy2_short"
 
 config "${WORK}/relays_legacy" "" "" '{"$vlessClients": {"devices": "/run/secrets/vless_clients", "relays": "/run/secrets/relays_legacy", "seed": "/run/secrets/relay_seed"}}'
 refuse "a relay line with no relay/1 tag" \

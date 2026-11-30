@@ -253,10 +253,21 @@ func gatewayInstall() {
 // A device as the gateway holds it: its id, and its name tagged @<group>.
 type gwUser struct{ id, email string }
 
-// A device inbound, whose clients or users $gatewayClients fills.
+// A device inbound, whose clients or users $gatewayClients fills; key, the
+// key of its object form, under which a Hysteria2 user's password derives.
 type gwInbound struct {
 	tag, protocol, flow string
 	port                int
+	key                 string
+}
+
+// cred is what the inbound holds for a device: its id, or its Hysteria2
+// password under the inbound's key.
+func (in gwInbound) cred(id string) string {
+	if in.key != "" {
+		return hysteriaAuth(in.key, id)
+	}
+	return id
 }
 
 // gateway resolves {"$gateway": {...}} to a whole config: inbounds,
@@ -462,8 +473,28 @@ func gatewayRouting(groups []gwGroup, o gwOptions, prefixes map[string][]string)
 // clients, or "hysteria" to a Hysteria2 inbound's users: every group's
 // devices the gateway holds now, none at its first start. The inbound's own
 // settings.flow gives a VLESS client its flow, as for $vlessClients.
+// {"hysteria": "<path>"} gives the users their passwords under the key in
+// that file (hysteriaAuth) in place of their ids, as the relay's own.
 func gatewayClients(target any) (envconf.Resolution, error) {
 	var r envconf.Resolution
+	if obj, ok := target.(map[string]any); ok {
+		keyFile, _ := obj["hysteria"].(string)
+		if len(obj) != 1 || !filepath.IsAbs(keyFile) {
+			return r, errors.New(`"$gatewayClients" takes an object of "hysteria" alone, the absolute path of the key a Hysteria2 inbound's passwords derive under`)
+		}
+		key, err := readHex64(keyFile, "a key")
+		if err != nil {
+			return r, fmt.Errorf("%s %v", keyFile, err)
+		}
+		k := keyedUsers{users: make([]hysteriaUser, len(gw.users)), key: key}
+		for i, u := range gw.users {
+			k.users[i] = hysteriaUser{Auth: hysteriaAuth(key, u.id), Email: u.email}
+			r.Secrets = append(r.Secrets, u.id, k.users[i].Auth)
+		}
+		r.Value = k
+		r.Note = fmt.Sprintf("(%d clients now, their passwords derived under %s; the agent keeps them current)", len(gw.users), keyFile)
+		return r, nil
+	}
 	switch target {
 	case "vless":
 		clients := make([]vlessClient, len(gw.users))
@@ -478,7 +509,7 @@ func gatewayClients(target any) (envconf.Resolution, error) {
 		}
 		r.Value = users
 	default:
-		return r, errors.New(`"$gatewayClients" is "vless", for a VLESS inbound's clients, or "hysteria", for a Hysteria2 inbound's users`)
+		return r, errors.New(`"$gatewayClients" is "vless", for a VLESS inbound's clients, or "hysteria", for a Hysteria2 inbound's users, or {"hysteria": "<absolute path>"}, for those users with their passwords derived under that key`)
 	}
 	for _, u := range gw.users {
 		r.Secrets = append(r.Secrets, u.id)
@@ -564,7 +595,7 @@ func gatewayCheck(configs []*envconf.Config) error {
 	gw.next.api = listen
 	for _, f := range fill {
 		m := gwClientsPathRE.FindStringSubmatch(f.r.Path)
-		fail := fmt.Errorf("%s: %s: $gatewayClients is \"vless\" in a VLESS inbound's settings.clients, or \"hysteria\" in a Hysteria2 inbound's settings.users, of an inbound with a tag and a port", f.c.Src, f.r.Path)
+		fail := fmt.Errorf("%s: %s: $gatewayClients is \"vless\" in a VLESS inbound's settings.clients, or \"hysteria\" or {\"hysteria\": <key>} in a Hysteria2 inbound's settings.users, of an inbound with a tag and a port", f.c.Src, f.r.Path)
 		if m == nil {
 			return fail
 		}
@@ -581,6 +612,9 @@ func gatewayCheck(configs []*envconf.Config) error {
 		in.port = port
 		_, isVLESS := settings["clients"].([]vlessClient)
 		_, isHysteria := settings["users"].([]hysteriaUser)
+		if k, ok := settings["users"].(keyedUsers); ok {
+			isHysteria, in.key = true, k.key
+		}
 		if in.tag == "" || err != nil || !(m[2] == "clients" && in.protocol == "vless" && isVLESS || m[2] == "users" && in.protocol == "hysteria" && isHysteria) {
 			return fail
 		}

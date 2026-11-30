@@ -79,10 +79,10 @@ var (
 	// devices it was to cut are gone from Xray's users by then, so no later
 	// round would see them removed.
 	gwRestartDue bool
-	// The devices removed, or sent to be, and not yet found offline, with the
-	// id each had: kept from round to round till an online check answers, or
-	// Xray is replaced.
-	gwPending = map[string]string{}
+	// The devices removed, or sent to be, and not yet found offline, by
+	// inbound tag and email, with the id or password each had there: kept
+	// from round to round till an online check answers, or Xray is replaced.
+	gwPending = map[[2]string]string{}
 )
 
 // The status file, for gateway-status, the relay's tasks and its facts.
@@ -449,13 +449,19 @@ func usersDiff(old, now []gwUser) (added, removed int) {
 // reports whether Xray is to restart: a removed device is still connected,
 // or the routing read back is not the one sent, twice.
 func gatewayApply() (bool, error) {
-	want := map[string]string{}
-	for _, u := range gw.users {
-		want[u.email] = u.id
+	// What each inbound is to hold, by email: an id, or a password.
+	wants := map[string]map[string]string{}
+	for _, in := range gw.inbounds {
+		want := map[string]string{}
+		for _, u := range gw.users {
+			want[u.email] = in.cred(u.id)
+		}
+		wants[in.tag] = want
 	}
 	var adds []any
 	var touched []string
 	for _, in := range gw.inbounds {
+		want := wants[in.tag]
 		held, err := inboundUsers(in.tag)
 		if err != nil {
 			return false, err
@@ -468,13 +474,13 @@ func gatewayApply() (bool, error) {
 		}
 		var add []gwUser
 		for _, u := range gw.users {
-			if held[u.email] != u.id {
+			if held[u.email] != want[u.email] {
 				add = append(add, u)
 			}
 		}
 		// Pending before the call, which may remove some and fail.
 		for _, e := range rm {
-			gwPending[e] = held[e]
+			gwPending[[2]string{in.tag, e}] = held[e]
 		}
 		// ponytail: one rmu per inbound with every email on its command line;
 		// split it once removals run into the thousands. "--" ends the
@@ -505,7 +511,7 @@ func gatewayApply() (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !maps.Equal(held, want) {
+		if !maps.Equal(held, wants[tag]) {
 			return false, fmt.Errorf("the %s inbound does not hold the users sent to it", tag)
 		}
 	}
@@ -534,9 +540,12 @@ func gatewayApply() (bool, error) {
 		}
 		fmt.Fprintln(os.Stderr, "gateway: the routing Xray holds is not the gateway's: replacing it")
 	}
-	for e, id := range gwPending {
-		if want[e] == id {
-			delete(gwPending, e) // back as it was
+	// Back as it was in its own inbound only: another one wanting the same
+	// id, as a VLESS inbound does while a keyed one moves to passwords,
+	// leaves a Hysteria2 connection logged in by it.
+	for k, id := range gwPending {
+		if wants[k[0]][k[1]] == id {
+			delete(gwPending, k)
 		}
 	}
 	if len(gwPending) > 0 {
@@ -545,11 +554,12 @@ func gatewayApply() (bool, error) {
 			return false, err
 		}
 		var cut []string
-		for _, e := range slices.Sorted(maps.Keys(gwPending)) {
-			if online[e] {
-				cut = append(cut, e)
+		for k := range gwPending {
+			if online[k[1]] && !slices.Contains(cut, k[1]) {
+				cut = append(cut, k[1])
 			}
 		}
+		slices.Sort(cut)
 		// Offline, they are done; online, the restart cuts them, and is tried
 		// again till it does (gwRestartDue).
 		clear(gwPending)
@@ -578,7 +588,7 @@ func (in gwInbound) adding(users []gwUser) map[string]any {
 	} else {
 		list := make([]map[string]any, len(users))
 		for i, u := range users {
-			list[i] = map[string]any{"auth": u.id, "email": u.email}
+			list[i] = map[string]any{"auth": in.cred(u.id), "email": u.email}
 		}
 		settings["version"], settings["users"] = 2, list
 	}
@@ -661,7 +671,7 @@ func onlineUsers() (map[string]bool, error) {
 
 // runXrayAPI runs `xray api <command> --server=<the config's API> args...`,
 // with stdin when given, and returns what it printed. Its error carries the
-// first line Xray printed on stderr, with every id redacted.
+// first line Xray printed on stderr, with every id and password redacted.
 func runXrayAPI(stdin []byte, args ...string) ([]byte, error) {
 	cmd := exec.Command(img.Bin, append([]string{"api", args[0], "--server=" + gw.api}, args[1:]...)...)
 	if stdin != nil {
@@ -674,6 +684,11 @@ func runXrayAPI(stdin []byte, args ...string) ([]byte, error) {
 		var ids []string
 		for _, u := range gw.users {
 			ids = append(ids, u.id)
+			for _, in := range gw.inbounds {
+				if in.key != "" {
+					ids = append(ids, in.cred(u.id))
+				}
+			}
 		}
 		line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()+"\n"+string(out)), "\n")
 		return out, fmt.Errorf("xray api %s failed (%v): %s", args[0], err, envconf.Redact(line, ids))

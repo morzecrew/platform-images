@@ -11,6 +11,12 @@
 //	xray-entrypoint relay-id <seed> <name> <nonce>
 //	                                           print a relay's id on this server
 //	                                           (relays.go)
+//	xray-entrypoint hysteria2-pin <seed> <name>
+//	                                           print the pin of $selfSigned's
+//	                                           certificate (hysteria2.go)
+//	xray-entrypoint hysteria2-auth <key> <uuid>
+//	                                           print a device's Hysteria2
+//	                                           password under the key
 //	xray-entrypoint gateway-status             print a gateway's groups, healthy
 //	                                           while its agent's rounds run
 //	                                           (gateway_agent.go)
@@ -25,7 +31,11 @@
 // or an object naming that file, a server's relay/1 lines and its relay seed,
 // with those clients and one per relay (relays.go),
 // or exactly {"$hysteriaUsers": "/absolute/path"} with the same clients as a
-// Hysteria2 inbound's users, or exactly {"$proxy": "/absolute/path"} with a socks or http outbound's
+// Hysteria2 inbound's users, or an object naming that file and a key, with
+// each one's password derived under the key, or exactly
+// {"$selfSigned": {"seed": ..., "name": ...}} with a certificate and key
+// derived from that seed for that name (hysteria2.go),
+// or exactly {"$proxy": "/absolute/path"} with a socks or http outbound's
 // settings, split from the [user:pass@]host:port in that file, or exactly
 // {"$wireguard": "/absolute/path"} with a wireguard outbound's settings, from
 // the wg-quick client config in that file, or exactly
@@ -34,7 +44,8 @@
 // outbounds of the Xray config the URL in that file serves, fetched again
 // every XRAY_SUBSCRIPTION_INTERVAL (subscription.go), or exactly
 // {"$gateway": {...}} with a dotdash relay's config to its server groups,
-// and {"$gatewayClients": "vless"} or "hysteria" with their devices
+// and {"$gatewayClients": "vless"}, "hysteria" or {"hysteria": <key>} with
+// their devices
 // (gateway.go), kept current by the gateway's agent (gateway_agent.go),
 // and changes nothing else. The contract is in
 // images/xray/README.md.
@@ -107,6 +118,9 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "relay-id" {
 		os.Exit(relayIDCmd(args[1:]))
+	}
+	if len(args) > 0 && (args[0] == "hysteria2-pin" || args[0] == "hysteria2-auth") {
+		os.Exit(hysteria2Cmd(args[0], args[1:]))
 	}
 	if len(args) > 0 && args[0] == "gateway-status" {
 		os.Exit(gatewayStatusCmd(os.Stdout))
@@ -203,7 +217,8 @@ var references = []envconf.Reference{
 	envconf.File,
 	{Key: "$vlessDecryption", Resolve: envconf.Secret(vlessDecryption)},
 	{Key: "$vlessClients", Resolve: vlessClients, Value: vlessClientsWithRelays},
-	{Key: "$hysteriaUsers", Resolve: hysteriaUsers},
+	{Key: "$hysteriaUsers", Resolve: hysteriaUsers, Value: hysteriaUsersKeyed},
+	{Key: "$selfSigned", Value: selfSigned},
 	{Key: "$proxy", Resolve: proxy},
 	{Key: "$wireguard", Resolve: wireguard},
 	{Key: "$upstreams", Resolve: upstreams},

@@ -833,9 +833,59 @@ amendments:
       own group's first leg, a last rule that blocks), which a template edit could
       drop; so the image builds the relay's outbounds, balancers, observatory and
       routing from its `servers` (server/1 lines) and `via` (relay/1 lines) secrets,
-      in one object that stands for a whole file, and refuses another file's
-      outbounds or routing. `$gatewayClients` fills the device inbounds with the
-      groups' devices, which the agent keeps current through Xray's API.
+      in one object that stands for a whole file, and refuses another file's outbounds
+      or routing. `$gatewayClients` fills the device inbounds with the groups' devices,
+      which the agent keeps current through Xray's API.
+  - id: A-25
+    at: '2026-11-29T21:48:21Z'
+    title: >-
+      xray derives a certificate from a seed ($selfSigned) and Hysteria2 passwords
+      from a key ($hysteriaUsers, $gatewayClients)
+    changes:
+      - subject: D-18
+        field: text
+        before: >-
+          No entrypoint renders configuration through a templating engine; each image
+          uses its server's native expansion. xray's and mihomo's servers have none,
+          so their entrypoints replace a JSON object that is exactly `{"$file": "<absolute
+          path>"}` with the value that file yields, xray's also `{"$vlessDecryption":
+          "<absolute path>"}`, `{"$vlessClients": "<absolute path>"}` or `{"$vlessClients":
+          {"devices": "<absolute path>", "relays": "<absolute path>" or an array of
+          relay/1 lines, "seed": "<absolute path>"}}`, `{"$hysteriaUsers": "<absolute
+          path>"}`, `{"$proxy": "<absolute path>"}`, `{"$wireguard": "<absolute path>"}`,
+          `{"$upstreams": "<absolute path>"}`, `{"$subscription": "<absolute path>"}`,
+          `{"$gateway": {"servers": "<absolute path>", ...}}` or `{"$gatewayClients":
+          "vless" or "hysteria"}`, and substitute nothing else.
+        after: >-
+          No entrypoint renders configuration through a templating engine; each image
+          uses its server's native expansion. xray's and mihomo's servers have none,
+          so their entrypoints replace a JSON object that is exactly `{"$file": "<absolute
+          path>"}` with the value that file yields, xray's also `{"$vlessDecryption":
+          "<absolute path>"}`, `{"$vlessClients": "<absolute path>"}` or `{"$vlessClients":
+          {"devices": "<absolute path>", "relays": "<absolute path>" or an array of
+          relay/1 lines, "seed": "<absolute path>"}}`, `{"$hysteriaUsers": "<absolute
+          path>"}` or `{"$hysteriaUsers": {"clients": "<absolute path>", "key": "<absolute
+          path>"}}`, `{"$selfSigned": {"seed": "<absolute path>", "name": "<DNS name>"}}`,
+          `{"$proxy": "<absolute path>"}`, `{"$wireguard": "<absolute path>"}`, `{"$upstreams":
+          "<absolute path>"}`, `{"$subscription": "<absolute path>"}`, `{"$gateway":
+          {"servers": "<absolute path>", ...}}` or `{"$gatewayClients": "vless", "hysteria"
+          or {"hysteria": "<absolute path>"}}`, and substitute nothing else.
+      - subject: D-18
+        field: fingerprint
+        before: 750057f1b09d00fc/9e62c124a404b61d
+        after: 8756b2e187975bd3/9e62c124a404b61d
+    md: >-
+      dotdash pins each machine's own Hysteria2 certificate in its devices' links,
+      so a sibling relay's shared wildcard key can't stand in for it (dotdash #302).
+      Typed in by hand as a secret, a server knew its own pin alone. `$selfSigned`
+      derives the certificate from a seed and the machine's name, with nothing random
+      in it (ECDSA P-256 by HKDF, RFC 6979 signing, fixed validity), so every server
+      sharing the seed prints its siblings' pins too; `hysteria2-pin` prints one, and
+      testdata/hysteria2.json holds DER vectors an independent implementation made,
+      which the build checks byte for byte. `$hysteriaUsers` and `$gatewayClients`
+      take an object naming a key, under which each device's Hysteria2 password
+      derives from its id, so a Hysteria2 login is no longer the device's VLESS id;
+      `hysteria2-auth` prints one. The path and word forms are unchanged.
 editorial:
   - subject: D-5
     field: text

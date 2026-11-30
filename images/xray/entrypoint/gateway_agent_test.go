@@ -185,7 +185,7 @@ func gwAgent(t *testing.T) (*fakeAPI, fakeLists, string) {
 		t.Fatal(err)
 	}
 	f := &fakeAPI{users: map[string]map[string]string{}, flows: map[string]string{}, online: map[string]bool{}, silent: map[string]bool{}}
-	gwPending, geoRestartDue = map[string]string{}, false
+	gwPending, geoRestartDue = map[[2]string]string{}, false
 	lists := fakeLists{}
 	oldAPI, oldFetch, oldReload := xrayAPI, gwFetch, gwReload
 	xrayAPI, gwFetch = f.api, lists.fetch
