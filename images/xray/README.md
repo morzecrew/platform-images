@@ -85,6 +85,7 @@ of these. Everything else in the config stays as written.
 | `{"$subscription": "/abs/path"}` | the `outbounds` array of the Xray config the URL in the file serves, kept current (see below) |
 | `{"$gateway": {"servers": "/abs/path", …}}` | a whole config: a dotdash relay's inbounds, outbounds, routing and observatory to its server groups (see below) |
 | `{"$gatewayClients": "vless"}`, `"hysteria"`, `{"hysteria": …}` | a device inbound's `clients` or `users`: the gateway's devices, with `{"hysteria": …}` their passwords derived under that key (see below) |
+| `{"$canary": {"targets": "/abs/path", "udp_target": …}}` | a whole config: a dotdash canary's inbounds, outbounds and routing, checking each target its file names on each transport the target's line names (see below) |
 
 ```json
 "settings": {
@@ -123,8 +124,9 @@ file, the JSON path and the referenced path, never a value.
   `$hysteriaUsers`, `$proxy`, `$wireguard` or `$upstreams` and any other key, or a path that is not an absolute path in a string
   (`$vlessClients` also takes [an object](#a-servers-relays), and so does
   [`$hysteriaUsers`](#hysteria2-passwords-from-a-key); `$gateway`,
-  `$gatewayClients` and [`$selfSigned`](#a-certificate-from-a-seed) take no
-  path, with their own checks). A near miss would otherwise reach Xray as a literal.
+  `$gatewayClients`, [`$canary`](#a-dotdash-canarys-targets) and
+  [`$selfSigned`](#a-certificate-from-a-seed) take no path, with their own
+  checks). A near miss would otherwise reach Xray as a literal.
 - A seed file that is not exactly 128 hex characters.
 - A client list with a line it refuses (see below).
 - A proxy file that is not one `[user:pass@]host:port` (see below).
@@ -793,6 +795,94 @@ is on the line:
   `XRAY_RUNTIME_DIR` (Xray would read it there as config), or whose
   directory 65532 cannot write.
 
+## A dotdash canary's targets
+
+A dotdash canary checks several targets from one Xray. A target is one
+machine checked as one group's device, `<machine>@<group>`: a server in its
+own group, a relay in each group it serves that has a server. The manager
+renders them into one secret, `targets`, one `canary/1` line per target, and
+a server's `canary-config` or a relay's `relay-entry` prints one for a canary
+set up by hand. `$canary` builds from it a probe per target and transport. It
+stands for a whole config, as `$gateway` does, so it is alone in a file of its
+own; the log stays in the template's other file:
+
+```json
+{"$canary": {"targets": "/run/secrets/targets", "udp_target": "1.1.1.1:53"}}
+```
+
+| Option | | |
+|---|---|---|
+| `targets` | required | The `canary/1` lines, an absolute path. Empty, or not there yet, there is no check: Xray starts with no inbound, and every check fails. |
+| `udp_target` | required | `<host>:<port>` (an IPv6 host in brackets) each UDP inbound forwards to, through its transport. |
+
+**A canary/1 line** is
+`canary/1 <key> <server> <address> <port> <pbk> <sid> <enc> <id>`, then
+optional tokens in any order, each at most once:
+
+| Field or token | |
+|---|---|
+| `key` | `<machine>@<group>`: the machine 1 to 32 lowercase letters, digits and dashes, starting with a letter or digit; the group 1 to 16 lowercase letters and digits, starting with a letter. Unique among the lines; the facts are keyed by it. |
+| `server` | The name REALITY presents (SNI), a DNS name: a server's domain, a relay's site. |
+| `address` | Where to connect: a DNS name, an IPv4 or an IPv6 address. |
+| `port` | REALITY's TCP port. |
+| `pbk`, `sid`, `enc`, `id` | REALITY's public key (43 base64url characters) and short id (1 to 16 lowercase hex), the VLESS encryption as devices' links carry it (`none` or `mlkem768x25519plus.…`), and the canary's VLESS id in the group. |
+| `xhttp=<path>` | XHTTP over TLS to `address:port`, host and SNI `server`, on that path, with a leading `/` or without. |
+| `xr=<port>` | XHTTP with REALITY on that TCP port, on the `xhttp=` path, which it needs. |
+| `kcp=<port>,<header>,<open>,<seed>` | mKCP: `header` `none`, `dtls`, `srtp`, `utp`, `wechat` or `wireguard`, as Xray 26's `mkcp-legacy` mask names them; `open` `none` or `quic`; the seed. Xray refuses VLESS over mKCP with `enc` `none`. |
+| `hy2=<port>,<auth>,<pin>` | Hysteria2, TLS SNI `server`, ALPN h3: the canary's password there, and the certificate's SHA-256 pin in hex (colons allowed), or `none`. |
+| `cdn=<host>[,<host>…]` | A path through each CDN host, shaped as devices' CDN links through a relay are. Needs `cdnpath=`. |
+| `door=<host>[/<path>][,…]` | A path through each CDN host at a relay's door, plain with 4 KiB uploads, on its own path where given, `cdnpath=` otherwise. |
+| `cdnpath=<path>` | The CDN XHTTP path. |
+
+At most 50 lines, and 30 `cdn` and 30 `door` hosts a line. Every value is a
+token: no quote, backslash, brace, control character or whitespace.
+
+**What it makes.** REALITY with Vision on `port` (`reality`), and the same
+with its ClientHello split into TLS records of 100-200 bytes, 10-20 ms apart
+(`reality_split`), are checked on every target; each token adds its
+transport. Each outbound is shaped exactly as dotdash's canary templates
+shaped it for one target, with the values they read from files taken from
+the line. Target `i`, in line order from 0, listens from
+`base = 11000 + 100 * i`, on `0.0.0.0`:
+
+| Check | Probe (http) | UDP (dokodemo-door to `udp_target`) |
+|---|---|---|
+| `reality` | base + 0 | base + 10 |
+| `reality_split` | base + 1 | |
+| `xhttp` | base + 2 | base + 12 |
+| `xhttp_reality` | base + 3 | base + 13 |
+| `mkcp` | base + 4 | base + 14 |
+| `hysteria2` | base + 5 | base + 15 |
+| `cdn/<j>`, the `j`th `cdn=` host | base + 40 + j | |
+| `door/<j>`, the `j`th `door=` host | base + 70 + j | |
+
+A probe inbound is tagged `<key>/<check>`, its UDP inbound
+`<key>/<check>/udp` (Xray refuses two inbounds of one tag), and the check's
+outbound `out:<key>/<check>`; a rule sends both inbounds to it. The first
+outbound is `block`, a blackhole, Xray's default, and the last rule blocks
+everything else (`network: tcp,udp`), so nothing a probe asks falls through
+to a direct connection. The summary counts the targets and each one's
+checks, and the ids, short ids, keys, encryptions, paths, seeds and
+passwords are redacted from Xray's output.
+
+**Refusals.** Each of these exits 78. The message names the file, the line
+by its number and, once it reads as one, its key, never another value: the file is a
+credential.
+
+- An option other than `targets` and `udp_target`, a `targets` that is not an
+  absolute path, a `udp_target` that is not `<host>:<port>`; a `targets` file
+  the `_FILE` checks refuse, other than one that is not there.
+- A line whose first field is not `canary/1`; a head of fewer than 9 fields,
+  or a field outside its shape; a value with a quote, backslash, brace or
+  control character; a token it doesn't know, a word with no `=`, or a token
+  twice; a token whose value is outside its shape; `xr=` without `xhttp=`,
+  `cdn=` without `cdnpath=`, or a `door=` host with no path of its own and no
+  `cdnpath=`; over 30 `cdn=` or `door=` hosts; two lines with one key; a 51st
+  line.
+- `$canary` anywhere but a file's top level, beside another key there (the
+  log goes in a file of its own), or in two files; `outbounds` or `routing`
+  in another file.
+
 ## Geodata from a URL
 
 `XRAY_GEOIP` and `XRAY_GEOSITE` replace the image's `geoip.dat` and
@@ -1189,7 +1279,9 @@ and tzdata current.
 - `entrypoint/`: `xray-entrypoint`, standard library only, and its tests,
   which cover every seed, client list and proxy refusal above, and each way
   a `fetch` can end, against a test server and proxy, and check that every
-  shape of a gateway's config keeps its three rules that fail closed. The resolver
+  shape of a gateway's config keeps its three rules that fail closed, and
+  that a canary's outbounds are its templates' and its ports the layout
+  above. The resolver
   and its file checks, the summary and the healthcheck live in
   [`shared/go/envconf`](../../shared/go/envconf), with their tests, which
   mihomo uses too.
@@ -1205,7 +1297,8 @@ and tzdata current.
   and an http upstream with a password holding `:` and `@`, the healthcheck,
   `fetch` through the probe inbound and through a dead proxy, the refusals an
   operator is most likely to meet, and the absence of every secret from the
-  output, and that Xray takes each shape of a gateway's config; a Hysteria2
+  output, and that Xray takes each shape of a gateway's config and every
+  check of a canary's, and starts on a canary with no target; a Hysteria2
   client pinned to `hysteria2-pin`'s pin, with `hysteria2-auth`'s password,
   getting through to a `$selfSigned` certificate and `$hysteriaUsers`'s
   object form, while the device's UUID as its password, or the pin of the

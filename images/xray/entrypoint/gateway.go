@@ -520,6 +520,38 @@ func gatewayClients(target any) (envconf.Resolution, error) {
 
 var gwClientsPathRE = regexp.MustCompile(`^inbounds\[(\d+)\]\.settings\.(clients|users)$`)
 
+// wholeConfig finds the file whose whole top level is a reference of kind,
+// one that stands for a whole config ($gateway, $canary), and returns it, or
+// "" for none. It refuses such a reference anywhere else, a second one, and
+// another file holding any of keys: Xray merges file by file, and would put
+// that file's outbounds first, where the default is, or its routing in place
+// of the reference's. why says what that would break.
+func wholeConfig(configs []*envconf.Config, kind, why string, keys ...string) (string, error) {
+	var src string
+	for _, c := range configs {
+		for _, r := range c.Refs {
+			switch {
+			case r.Kind != kind:
+			case src != "":
+				return "", fmt.Errorf("%s: a second %s, where %s has one", c.Src, kind, src)
+			case r.Path != "":
+				return "", fmt.Errorf("%s: %s: %s stands for a whole config: put it alone in a file of its own, as {%q: {...}}", c.Src, r.Path, kind, kind)
+			default:
+				src = c.Src
+			}
+		}
+	}
+	for _, c := range configs {
+		doc, _ := c.Doc.(map[string]any)
+		for _, k := range keys {
+			if _, ok := doc[k]; ok && src != "" && c.Src != src {
+				return "", fmt.Errorf("%s holds %s, which only %s may: %s", c.Src, k, kind, why)
+			}
+		}
+	}
+	return src, nil
+}
+
 // gatewayCheck holds what $gateway needs of the whole source, which Xray
 // merges file by file: one $gateway, a file's whole top level; no outbounds,
 // routing or observatory in another file, where Xray would put its outbounds
@@ -530,7 +562,11 @@ var gwClientsPathRE = regexp.MustCompile(`^inbounds\[(\d+)\]\.settings\.(clients
 // for the agent, in the setup to install.
 func gatewayCheck(configs []*envconf.Config) error {
 	gw.next.inbounds, gw.next.api = nil, ""
-	var src string
+	src, err := wholeConfig(configs, "$gateway", "its three rules that fail closed hold only while no other file adds an outbound or a routing",
+		"outbounds", "routing", "observatory", "burstObservatory")
+	if err != nil {
+		return err
+	}
 	type at struct {
 		c *envconf.Config
 		r envconf.Ref
@@ -538,16 +574,7 @@ func gatewayCheck(configs []*envconf.Config) error {
 	var fill []at
 	for _, c := range configs {
 		for _, r := range c.Refs {
-			switch r.Kind {
-			case "$gateway":
-				if src != "" {
-					return fmt.Errorf("%s: a second $gateway, where %s has one", c.Src, src)
-				}
-				if r.Path != "" {
-					return fmt.Errorf("%s: %s: $gateway stands for a whole config: put it alone in a file of its own, as {\"$gateway\": {...}}", c.Src, r.Path)
-				}
-				src = c.Src
-			case "$gatewayClients":
+			if r.Kind == "$gatewayClients" {
 				fill = append(fill, at{c, r})
 			}
 		}
@@ -564,11 +591,6 @@ func gatewayCheck(configs []*envconf.Config) error {
 	last := map[string]any{}
 	for _, c := range configs {
 		doc, _ := c.Doc.(map[string]any)
-		for _, k := range []string{"outbounds", "routing", "observatory", "burstObservatory"} {
-			if _, ok := doc[k]; ok && c.Src != src {
-				return fmt.Errorf("%s holds %s, which only $gateway may: its three rules that fail closed hold only while no other file adds an outbound or a routing", c.Src, k)
-			}
-		}
 		for _, k := range []string{"api", "stats", "policy"} {
 			if v, ok := doc[k]; ok {
 				last[k] = v

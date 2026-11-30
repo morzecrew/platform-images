@@ -47,8 +47,9 @@
 // and {"$gatewayClients": "vless"}, "hysteria" or {"hysteria": <key>} with
 // their devices
 // (gateway.go), kept current by the gateway's agent (gateway_agent.go),
-// and changes nothing else. The contract is in
-// images/xray/README.md.
+// or exactly {"$canary": {...}} with a dotdash canary's checks of each
+// target its canary/1 lines name (canary.go), and changes nothing else.
+// The contract is in images/xray/README.md.
 package main
 
 import (
@@ -225,6 +226,7 @@ var references = []envconf.Reference{
 	{Key: "$subscription", Resolve: subscription},
 	{Key: "$gateway", Value: gateway},
 	{Key: "$gatewayClients", Value: gatewayClients},
+	{Key: "$canary", Value: canary},
 }
 
 func resolveDir(dir string) ([]*envconf.Config, error) {
@@ -254,6 +256,9 @@ func resolveDir(dir string) ([]*envconf.Config, error) {
 		return nil, fmt.Errorf("XRAY_SOURCE_DIR is %s, which holds no .json file. Mount the Xray config there", dir)
 	}
 	if err := gatewayCheck(configs); err != nil {
+		return nil, err
+	}
+	if err := canaryCheck(configs); err != nil {
 		return nil, err
 	}
 	return configs, nil
