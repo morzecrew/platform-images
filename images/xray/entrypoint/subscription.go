@@ -2,8 +2,9 @@ package main
 
 // {"$subscription": path} and the loop that keeps it current: the outbounds
 // of an Xray config a URL serves, as an app's "custom config" subscription
-// does, fetched at start and again every XRAY_SUBSCRIPTION_INTERVAL, with Xray
-// restarted on the result when it changed and `xray run -test` passes it.
+// does, from the first of the file's URLs to answer, fetched at start and
+// again every XRAY_SUBSCRIPTION_INTERVAL, with Xray restarted on the result
+// when it changed and `xray run -test` passes it.
 
 import (
 	"bytes"
@@ -32,9 +33,10 @@ const (
 	subMax     = 4 << 20          // the most a subscription may serve
 	subRetry   = 30 * time.Second // between fetches while one has given nothing yet, or only its cache
 	subStop    = 10 * time.Second // for Xray to exit before it is killed
+	subMaxURLs = 16               // the most URLs one file names
 )
 
-// What each subscription holds now, by the path of the file naming its URL:
+// What each subscription holds now, by the path of the file naming its URLs:
 // the outbounds array of the last good fetch (or of the cache), nil while
 // there is none. The resolver reads it when set, and fetches only when not,
 // which is at start.
@@ -59,13 +61,14 @@ var subPlain = map[string]bool{"protocol": true, "network": true, "security": tr
 	"fingerprint": true, "mode": true, "tag": true, "type": true}
 
 // subscription resolves {"$subscription": path}: the outbounds array of the
-// Xray config the http or https URL in that file serves. A fetch that fails at
-// start falls back to the copy in XRAY_SUBSCRIPTION_CACHE, and with none the
-// array is empty, so Xray starts on the rest of the config alone; either way
-// the URL is fetched again every subRetry until it answers. Its errors
-// never show the URL: its path is the credential.
+// Xray config the first of the http or https URLs in that file to answer
+// serves. A fetch that fails at start falls back to the copy in
+// XRAY_SUBSCRIPTION_CACHE, and with none the array is empty, so Xray starts
+// on the rest of the config alone; either way the URLs are fetched again
+// every subRetry until one answers. Its errors never show a URL: its path is
+// the credential.
 func subscription(name string) (envconf.Resolution, error) {
-	u, err := subscriptionURL(name)
+	us, err := subscriptionURLs(name)
 	if err != nil {
 		return envconf.Resolution{}, err
 	}
@@ -78,7 +81,7 @@ func subscription(name string) (envconf.Resolution, error) {
 	}
 	body, seen := subs[name]
 	if !seen {
-		if body, err = get(name, u, subProxy); err != nil {
+		if body, err = get(name, us, subProxy); err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: %v\n", name, err)
 			if body = readCache(name); body != nil {
 				subStale[name] = true
@@ -87,32 +90,79 @@ func subscription(name string) (envconf.Resolution, error) {
 		}
 		subs[name] = body
 	}
+	var secrets []string
+	for _, u := range us {
+		secrets = append(secrets, u.url)
+	}
 	if body == nil {
-		return envconf.Resolution{Value: []any{}, Secrets: []string{u}, Note: "no outbounds yet"}, nil
+		return envconf.Resolution{Value: []any{}, Secrets: secrets, Note: "no outbounds yet"}, nil
 	}
 	var outs []any
 	if err := json.Unmarshal(body, &outs); err != nil {
 		return envconf.Resolution{}, fmt.Errorf("holds no outbounds array: %v", err)
 	}
-	return envconf.Resolution{Value: outs, Secrets: append(secretsOf(outs, ""), u),
+	return envconf.Resolution{Value: outs, Secrets: append(secretsOf(outs, ""), secrets...),
 		Note: fmt.Sprintf("%d outbound(s)", len(outs))}, nil
 }
 
-func subscriptionURL(name string) (string, error) {
-	s, err := envconf.ReadSecret(name)
-	if err != nil {
-		return "", err
-	}
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", errors.New("does not hold an http or https URL")
-	}
-	return s, nil
+// A URL a subscription's file names, and its line there, which a message
+// names in its place.
+type subURL struct {
+	line int
+	url  string
 }
 
-// get fetches through proxy first when it is set, and directly when that
+// subscriptionURLs reads the file's http or https URLs, one a line, in the
+// order they are tried: one subscription served by several hosts, so one
+// down or blocked leaves the others. Blank lines and # comments are skipped;
+// a line it refuses is named by its number, never by what it holds.
+func subscriptionURLs(name string) ([]subURL, error) {
+	s, err := envconf.ReadSecret(name)
+	if err != nil {
+		return nil, err
+	}
+	var out []subURL
+	for i, raw := range strings.Split(s, "\n") {
+		n, line := i+1, strings.TrimSpace(raw)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		if len(out) == subMaxURLs {
+			return nil, fmt.Errorf("line %d: URL %d, where %d is the most", n, subMaxURLs+1, subMaxURLs)
+		}
+		u, err := url.Parse(line)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("line %d: not an http or https URL", n)
+		}
+		out = append(out, subURL{n, line})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("does not hold an http or https URL")
+	}
+	return out, nil
+}
+
+// get tries the URLs in turn, from the first, the preferred one, on every
+// fetch, and returns the outbounds of the first to serve them. Each URL that
+// fails is told by its line when there are several.
+func get(name string, us []subURL, proxy *url.URL) ([]byte, error) {
+	if len(us) == 1 {
+		return getURL(name, us[0].url, proxy)
+	}
+	for _, u := range us {
+		at := fmt.Sprintf("%s: line %d", name, u.line)
+		b, err := getURL(at, u.url, proxy)
+		if err == nil {
+			return b, nil
+		}
+		fmt.Fprintf(os.Stderr, "subscription: %s: %v\n", at, err)
+	}
+	return nil, fmt.Errorf("none of its %d URLs served a config", len(us))
+}
+
+// getURL fetches through proxy first when it is set, and directly when that
 // fails.
-func get(name, u string, proxy *url.URL) ([]byte, error) {
+func getURL(name, u string, proxy *url.URL) ([]byte, error) {
 	if proxy != nil {
 		b, err := fetch(u, proxy)
 		if err == nil {
@@ -467,12 +517,12 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 	old := maps.Clone(subs)
 	changed := false
 	for _, name := range names {
-		u, err := subscriptionURL(name)
+		us, err := subscriptionURLs(name)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s %v\n", name, err)
 			continue
 		}
-		b, err := get(name, u, s.proxy)
+		b, err := get(name, us, s.proxy)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: %v; Xray keeps what it has\n", name, err)
 			continue
