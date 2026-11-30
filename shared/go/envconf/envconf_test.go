@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -205,6 +206,15 @@ func TestUnreadableReference(t *testing.T) {
 func TestRedact(t *testing.T) {
 	got := Redact("invalid UUID: abc-123, then abc", []string{"abc", "abc-123", ""})
 	if got != "invalid UUID: <redacted>, then <redacted>" {
+		t.Errorf("redact = %q", got)
+	}
+	// A value inside "<redacted>" itself, many times over, as a canary's
+	// door paths may be: the markers are not searched again.
+	if got := Redact("the path e", slices.Repeat([]string{"e", "d"}, 30)); got != "th<redacted> path <redacted>" {
+		t.Errorf("redact = %q", got)
+	}
+	// Overlapping values hide every byte of both; touching ones, one marker.
+	if got := Redact("x abcde y abcd", []string{"bcde", "ab"}); got != "x <redacted> y <redacted>cd" {
 		t.Errorf("redact = %q", got)
 	}
 }

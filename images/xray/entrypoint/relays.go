@@ -166,7 +166,7 @@ func isIPv6(s string) bool {
 // refused, without repeating the field: on a line of today's format it is a
 // relay's address.
 func notTagged(first, want string) string {
-	for _, other := range []string{"server/1", "relay/1"} {
+	for _, other := range []string{"server/1", "relay/1", "canary/1"} {
 		if first == other {
 			return fmt.Sprintf("a %s line, where %s lines go", other, want)
 		}

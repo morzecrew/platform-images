@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -213,17 +212,38 @@ func ReadSecret(name string) (string, error) {
 	return strings.TrimSuffix(string(b), "\n"), nil
 }
 
-// Redact replaces every value in s, longest first, so a value that contains
-// another is replaced whole.
+// Redact replaces every occurrence of every value in s with <redacted>,
+// occurrences that overlap or touch with one marker. It marks them all in s
+// as it was and writes the result once: replacing value by value searched
+// the markers already written, so a value that is part of "<redacted>", such
+// as a path "e", listed for each of 30 hosts, doubled the text 30 times.
 func Redact(s string, values []string) string {
-	sorted := slices.Clone(values)
-	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
-	for _, v := range sorted {
-		if v != "" {
-			s = strings.ReplaceAll(s, v, "<redacted>")
+	hide := make([]bool, len(s))
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		for i := 0; ; i++ {
+			j := strings.Index(s[i:], v)
+			if j < 0 {
+				break
+			}
+			i += j
+			for k := range len(v) {
+				hide[i+k] = true
+			}
 		}
 	}
-	return s
+	var b strings.Builder
+	for i := range len(s) {
+		switch {
+		case !hide[i]:
+			b.WriteByte(s[i])
+		case i == 0 || !hide[i-1]:
+			b.WriteString("<redacted>")
+		}
+	}
+	return b.String()
 }
 
 // Cause is the error underneath a *PathError and the like, whose own message

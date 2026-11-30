@@ -840,7 +840,7 @@ ALL_OUTPUT+="${logs}"
 # A relay's config as its template writes it: $gateway alone in a file, and
 # the device inbounds, the API and the online counts beside it. With no
 # network: what is proved here is that Xray takes every shape the generator
-# makes; section 12 carries traffic through one.
+# makes; section 13 carries traffic through one.
 # gw_config <dir> <gateway options>
 gw_config() {
 	mkdir -p "$1"
@@ -858,7 +858,7 @@ gw_config() {
 		   "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": "/x", "mode": "auto"}}}]}
 	EOF
 }
-# gw_run <label> <conf-dir>: Xray starts on it.
+# gw_run <label> <conf-dir> [what]: Xray starts on it.
 gw_run() {
 	"${ENGINE}" run -d --name "${CTR}" --network none --userns keep-id:uid=65532,gid=65532 --read-only --tmpfs /run/xray:rw,mode=1777 \
 		-v "$2:/etc/xray:ro" -v "${WORK}/secrets:/run/secrets:ro" "${IMAGE}" >/dev/null
@@ -868,7 +868,7 @@ gw_run() {
 		sleep 1
 	done
 	ALL_OUTPUT+="${logs}"
-	expect_in "Xray starts on a gateway: $1" "${logs}" "Xray ${VERSION} started"
+	expect_in "Xray starts on ${3:-a gateway}: $1" "${logs}" "Xray ${VERSION} started"
 	"${ENGINE}" rm -f "${CTR}" >/dev/null
 }
 GW_ID_B="$("${ENGINE}" run --rm "${IMAGE}" uuid)"
@@ -908,7 +908,52 @@ sed -i 's#/run/secrets/gw_servers#/run/secrets/gw_idle#' "${WORK}/gw-idle/gatewa
 gw_run "idle, with no server yet" "${WORK}/gw-idle"
 expect_in "an idle relay says it lets nobody in" "${logs}" "no group yet: every device is refused"
 
-# --- 10. refusals -------------------------------------------------------------
+# --- 10. a dotdash canary's targets -------------------------------------------
+
+# A canary's config as its template writes it: $canary alone in a file, the
+# log beside it. With no network, as for the gateway: what is proved here is
+# that Xray takes every check $canary makes, of every transport and option a
+# line can name, and starts on a canary with no target yet.
+# cn_config <dir> <targets file>
+cn_config() {
+	mkdir -p "$1"
+	printf '{"$canary": {"targets": "%s", "udp_target": "1.1.1.1:53"}}\n' "$2" >"$1/canary.json"
+	printf '{"log": {"loglevel": "warning", "access": "none"}}\n' >"$1/log.json"
+}
+CN_SEED="cnseed$$" CN_AUTH="cnauth$$" CN_PATH="cnpath$$" CN_CDN="cncdn$$" CN_DOOR="cndoor$$"
+SECRETS+=("${CN_SEED}" "${CN_AUTH}" "${CN_PATH}" "${CN_CDN}" "${CN_DOOR}")
+canary1() { # <key> <address> <encryption> [tokens...]
+	printf 'canary/1 %s r.test %s 443 %s 0a1b %s %s' "$1" "$2" "${password}" "$3" "${uuid}"
+	shift 3
+	[ $# = 0 ] || printf ' %s' "$@"
+	printf '\n'
+}
+{
+	echo "# canary/1 lines, as the manager renders them"
+	canary1 spb@lv 192.0.2.5 "${encryption}" "xhttp=/${CN_PATH}" xr=8444 "kcp=8445,dtls,quic,${CN_SEED}" "hy2=8448,${CN_AUTH},${HY2_PIN}" \
+		cdn=c1.test,c2.test "cdnpath=${CN_CDN}" "door=d.test/${CN_DOOR},e.test"
+	canary1 spb@ge 2001:db8::5 "${encryption}" "kcp=8445,wechat,none,${CN_SEED}" "hy2=8448,${CN_AUTH},none"
+	canary1 ge-1@ge g.test none "xhttp=${CN_PATH}" "door=d.test/${CN_DOOR}"
+} >"${WORK}/secrets/cn_targets"
+printf '# none yet\n' >"${WORK}/secrets/cn_empty"
+# Refused: a line whose port is 0, which the error names by its number and key.
+{
+	canary1 spb@lv 192.0.2.5 none
+	canary1 lv-1@lv 192.0.2.6 none | sed 's/ 443 / 0 /'
+} >"${WORK}/secrets/cn_bad"
+chmod 0400 "${WORK}/secrets/cn_"*
+
+cn_config "${WORK}/cn" /run/secrets/cn_targets
+gw_run "three targets, every transport, CDN and door" "${WORK}/cn" "a canary"
+expect_in "summary counts the targets and their checks" "${logs}" \
+	"the top level <- \$canary 3 target(s) from /run/secrets/cn_targets, each with its checks: spb@lv (10), spb@ge (4), ge-1@ge (4)   (/etc/xray/canary.json)"
+cn_config "${WORK}/cn-empty" /run/secrets/cn_empty
+gw_run "no target yet" "${WORK}/cn-empty" "a canary"
+expect_in "an empty canary says every check fails" "${logs}" "no target in /run/secrets/cn_empty yet: every check fails"
+cn_config "${WORK}/cn-absent" /run/secrets/cn_absent
+gw_run "a targets file not there yet" "${WORK}/cn-absent" "a canary"
+
+# --- 11. refusals -------------------------------------------------------------
 
 # refuse <label> <needle> <conf-dir> [run args...]: exit 78, needle in output.
 # Bounded, so a case that starts Xray instead fails rather than hangs.
@@ -1004,6 +1049,16 @@ mkdir -p "${WORK}/gw-online" && cp "${WORK}/gw-reality/"*.json "${WORK}/gw-onlin
 sed -i 's#"statsUserOnline": true#"statsUserUplink": true#' "${WORK}/gw-online/xray.json"
 refuse "a gateway without online counts" '"policy": {"levels": {"0": {"statsUserOnline": true}}}' "${WORK}/gw-online"
 
+cn_config "${WORK}/cn-bad" /run/secrets/cn_bad
+refuse "a canary line whose port is 0" \
+	"/etc/xray/canary.json: the top level: /run/secrets/cn_bad line 2 (lv-1@lv): the port is not a number from 1 to 65535" "${WORK}/cn-bad"
+cn_config "${WORK}/cn-routing" /run/secrets/cn_targets
+printf '{"outbounds": [{"tag": "direct", "protocol": "freedom"}]}\n' >"${WORK}/cn-routing/zz.json"
+refuse "a canary beside a file of its own outbounds" "/etc/xray/zz.json holds outbounds, which only \$canary may" "${WORK}/cn-routing"
+mkdir -p "${WORK}/cn-log"
+printf '{"log": {"loglevel": "warning"}, "$canary": {"targets": "/run/secrets/cn_targets", "udp_target": "1.1.1.1:53"}}\n' >"${WORK}/cn-log/canary.json"
+refuse "a canary beside the log in one object" 'an object holding "$canary" holds nothing else, and this one also holds log' "${WORK}/cn-log"
+
 # label:file:message, as above. Neither the user nor the password may be in any.
 for case in "a scheme:scheme:holds a URL. Write user:pass@host:port, without the scheme" \
 	"no port:no_port:does not hold [user:pass@]host:port: it does not end in a host, a colon and a port" \
@@ -1041,7 +1096,7 @@ refuse "a healthcheck expression that does not compile" \
 refuse "a read-only root without a tmpfs" "XRAY_RUNTIME_DIR is /run/xray, which is not writable by uid 65532" \
 	"${WORK}/conf" --read-only --read-only-tmpfs=false
 
-# --- 11. no secret anywhere ---------------------------------------------------
+# --- 12. no secret anywhere ---------------------------------------------------
 
 for s in "${SECRETS[@]}"; do
 	case "${ALL_OUTPUT}" in
@@ -1050,7 +1105,7 @@ for s in "${SECRETS[@]}"; do
 done
 echo "ok: no secret value in any log, summary or refusal"
 
-# --- 12. a dotdash relay's gateway, end to end --------------------------------
+# --- 13. a dotdash relay's gateway, end to end --------------------------------
 
 # Stand-in servers and devices around a relay, on loopback: smoke-gateway.sh.
 ENGINE="${ENGINE}" bash "$(dirname "$0")/smoke-gateway.sh" "${IMAGE}"
