@@ -53,6 +53,13 @@
             "automerge": false
         },
         {
+            "description": "An acme-dns release moves ACME_DNS_COMMIT too, which Renovate cannot, so its pull request fails the build until a person moves it; the same person drops the patches the release carries, or checks each still applies and is still needed (images/acme-dns/README.md). Never merged on its own.",
+            "matchPackageNames": [
+                "acme-dns/acme-dns"
+            ],
+            "automerge": false
+        },
+        {
             "description": "An OpenFlux release moves OPENFLUX_COMMIT too, which Renovate cannot, so its pull request fails the build until a person moves it; the same person drops the patches the release carries and checks the apps speak the new core (images/openflux/README.md). Never merged on its own.",
             "matchPackageNames": [
                 "p1neappleXpress/OpenFlux"
