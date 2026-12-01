@@ -48,6 +48,7 @@ variable "DESCRIPTIONS" {
     "caddy-acmedns"     = "Upstream's Caddy with the acme-dns DNS module, for certificates, wildcards included, through a DNS-01 check delegated by one CNAME."
     "caddy-l4"          = "Upstream's Caddy with the layer4 module, to pass chosen TLS server names through untouched while the HTTP app serves the rest."
     "proxy-warm"        = "A SOCKS5 front for upstream proxies that keeps connections to them open and logged in, so a new connection's data leaves at once, not four round trips to the proxy later."
+    "acme-dns"          = "acme-dns, the DNS-01 helper, built from a release tag's source with the fix that renews its own API certificate while it runs; root on Alpine, as upstream's image."
     "openflux"          = "OpenFlux's core, a tunnel over services a network still lets through, built from a release tag's source as uid 65532: an exit given an upstream proxy sends its UDP through it or not at all."
   }
 }
@@ -646,10 +647,40 @@ target "openflux" {
 
 # ....................... #
 
+# acme-dns's releases (images/acme-dns/README.md), never automerged
+# (.github/renovate.json): the commit the tag names moves with the version,
+# and the patches go once a release carries them. The commit, here and in the
+# Dockerfile's default, by hand: the ^{} line's for an annotated tag, else the
+# tag's own line.
+#
+#   git ls-remote https://github.com/acme-dns/acme-dns.git 'refs/tags/v<version>*'
+# renovate: datasource=github-releases depName=acme-dns/acme-dns extractVersion=^v(?<version>\d+\.\d+\.\d+)$
+variable "ACME_DNS_VERSION" {
+  default = "2.0.2"
+}
+
+target "acme-dns" {
+  inherits   = ["_attested"]
+  context    = "./images/acme-dns"
+  dockerfile = "Dockerfile"
+  tags       = tag("acme-dns", ACME_DNS_VERSION)
+  labels     = label("acme-dns", ACME_DNS_VERSION)
+  args = {
+    ACME_DNS_VERSION = ACME_DNS_VERSION
+    ACME_DNS_COMMIT  = "4e5a69e5fb742dde4f755b7f56aee2aea76e19bf"
+    # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
+    GO_VERSION       = "1.27.4"
+    ALPINE_VERSION   = ALPINE_VERSION
+  }
+}
+
+# ....................... #
+
 group "default" {
   targets = [
     "flyway", "caddy", "postgres", "postgres-pgvector", "postgres-cron",
     "uv-builder", "npm-builder", "python-distroless", "valkey", "rustfs", "pgbouncer",
     "xray", "mihomo", "openvpn", "caddy-acmedns", "caddy-l4", "proxy-warm", "openflux",
+    "acme-dns",
   ]
 }
