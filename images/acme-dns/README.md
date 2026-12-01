@@ -19,7 +19,7 @@ whatever that branch holds, not the tag.
 | Runs as | root, as upstream's image does, so that it binds 53 and 443 with `NET_BIND_SERVICE` alone under `no-new-privileges`, where a file capability does not survive. A volume upstream's image left root's stays usable |
 | Capability | `NET_BIND_SERVICE`, for 53 and 443; drop every other one |
 | Configuration | `/etc/acme-dns/config.cfg`, read when no `-c` is given; mount it read-only |
-| State | `/var/lib/acme-dns`, a volume: the registrations' database and the API's certificate, wherever the config puts them |
+| State | `/var/lib/acme-dns`, a volume, for the registrations' database and the API's certificate: point the config's `[database] connection` and `[api] acme_cache_dir` under it, or they go with the container |
 | Tools | `sh`, `nslookup` and `wget` (busybox), and the CA bundle, for a health check and a register task run in the image |
 | Entrypoint | the `acme-dns` binary itself, so arguments are its flags |
 | Licence | MIT, as acme-dns. Its `LICENSE` is in `/usr/local/share/doc/acme-dns` |

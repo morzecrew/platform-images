@@ -21,7 +21,7 @@ CTR="smoke-acme-dns-$$"
 WORK="$(mktemp -d)"
 ZONE=auth.example.test
 cleanup() {
-	"${ENGINE}" rm -f "${CTR}" >/dev/null 2>&1 || true
+	"${ENGINE}" rm -f -v "${CTR}" >/dev/null 2>&1 || true
 	rm -rf "${WORK}"
 }
 trap cleanup EXIT
@@ -91,9 +91,12 @@ in_ctr wget -q -O /dev/null --header "X-Api-User: ${user}" --header "X-Api-Key: 
 	--post-data "{\"subdomain\":\"${sub}\",\"txt\":\"${txt}\"}" "http://127.0.0.1:443/update" ||
 	fail "the API refuses an update with the registration's credentials"
 in_ctr nslookup -type=txt "${full}" 127.0.0.1 | grep -q "${txt}" || fail "the updated TXT value is not answered"
-in_ctr wget -q -O /dev/null --header "X-Api-User: ${user}" --header "X-Api-Key: wrong" \
-	--post-data "{\"subdomain\":\"${sub}\",\"txt\":\"${txt}\"}" "http://127.0.0.1:443/update" 2>/dev/null &&
+# busybox wget says the status of a refusal on stderr; 401 alone is a refusal,
+# where a 500 or a dropped connection is a failure of the API.
+wrong=$(in_ctr wget -q -O /dev/null --header "X-Api-User: ${user}" --header "X-Api-Key: wrong" \
+	--post-data "{\"subdomain\":\"${sub}\",\"txt\":\"${txt}\"}" "http://127.0.0.1:443/update" 2>&1) &&
 	fail "the API takes an update with a wrong key"
+printf '%s\n' "${wrong}" | grep -q 'HTTP/1.1 401' || fail "a wrong key got no 401: ${wrong}"
 echo "ok: it registers under the zone, answers a TXT value sent with the credentials, and refuses a wrong key"
 
 in_ctr test -s /etc/ssl/certs/ca-certificates.crt || fail "the image has no CA bundle"
