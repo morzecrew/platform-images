@@ -625,7 +625,7 @@ clients and users from `$gatewayClients`:
 | `viaFingerprint` | `chrome` | The TLS hello of `viaLink` `xhttp`: `chrome`, `firefox`, `safari`, `edge`, `ios`, `android`, `random`, or `none` for Go's own. |
 | `ipv6` | `allow` | `block`: an IPv6 destination goes nowhere. |
 | `probeURL` | `https://www.gstatic.com/generate_204` | What the observatory fetches through each leg. |
-| `tunnelGroup` | the first group | The group the `tunnel` inbound goes to. One no line names is warned of, and the first group's. |
+| `tunnelGroup` | the first group | The group the `tunnel` inbound goes to, or several, comma-separated, such as `a,b`: then whichever of their legs answers fastest. One no line names is warned of and left out; with none left, the first group's. |
 | `listen` | `0.0.0.0` | The address the `subscriptions` and `tunnel` inbounds listen on, such as the container's address on the network it shares with Caddy alone. |
 
 **A server/1 line** is
@@ -653,6 +653,10 @@ order, which the relay dials in place of the name.
 - **A balancer per group**, tagged with its name, `leastPing` over its legs
   (selector `<group>-`), its `fallbackTag` its own first leg, and a
   `burstObservatory` over every group, probing each leg every 30 seconds.
+- **With several tunnel groups, a balancer over them**, tagged
+  `tunnel-groups` (its dash keeps it from a group's name), `leastPing` over
+  every leg of theirs (selector `<group>-` for each, in `tunnelGroup`'s
+  order), its `fallbackTag` the first group's first leg.
 - **The rules**, in order, each tagged:
 
 | `ruleTag` | Matches | Goes to |
@@ -660,7 +664,7 @@ order, which the relay dials in place of the name.
 | `ipv6` | `ip: ::/0` (`ipv6` `block` only) | `block` |
 | `internal` | a device (`user: regexp:@`) asking for a `dotdash.internal` name | `block` |
 | `probe-<leg>` | that leg's probe inbound | that leg |
-| `tunnel` | the `tunnel` inbound | the tunnel group |
+| `tunnel` | the `tunnel` inbound | the tunnel group, or with several `tunnel-groups` |
 | `sub-<group>-<digest>` | the `subscriptions` inbound, for `<prefix>.sub.dotdash.internal`, a prefix of the group's; the digest, of the prefixes, is how a replace is read back, as Xray lists a rule by its tag and outbound alone | the group |
 | `users-<group>` | a device named `<device>@<group>` | the group |
 | `block` | anything else (`network: tcp,udp`) | `block` |
@@ -668,9 +672,10 @@ order, which the relay dials in place of the name.
 Three of these fail closed, and no template can drop them: the default
 outbound is a blackhole; a group whose legs are all down, or not probed yet,
 falls back to its own first leg, never to that default and so never to
-another group's server; and the last rule blocks what no other took. A device
-reaches its server as the relay, which may ask a server for its internal
-names: `internal` keeps devices from asking.
+another group's server, as the tunnel's over several groups does to its first
+group's; and the last rule blocks what no other took. A device reaches its
+server as the relay, which may ask a server for its internal names:
+`internal` keeps devices from asking.
 
 **`$gatewayClients`** is `"vless"` in a VLESS inbound's `settings.clients`
 or `"hysteria"` in a Hysteria2 inbound's `settings.users`: the gateway's

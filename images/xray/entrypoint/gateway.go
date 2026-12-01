@@ -7,8 +7,9 @@ package main
 // and routing that carry each group's devices to that group's servers alone.
 // Three rules that fail closed are built in, so no template can drop them:
 // the first outbound, Xray's default, is a blackhole; each group's balancer
-// falls back to its own first leg, never to that default; and the last rule
-// blocks whatever no other rule took. {"$gatewayClients": "vless"} and
+// falls back to its own first leg, never to that default, as the tunnel's
+// over several groups does to its first group's; and the last rule blocks
+// whatever no other rule took. {"$gatewayClients": "vless"} and
 // {"$gatewayClients": "hysteria"} put the devices in a device inbound, each
 // named <device>@<group>, which the rules route by.
 
@@ -37,6 +38,9 @@ const (
 	gwSubscriptionsPort = 10810
 	gwTunnelPort        = 10811
 	gwProbeBase         = 10900
+	// The balancer of a tunnel over several groups: its dash keeps it from
+	// any group's balancer, which is tagged with the group's name.
+	gwTunnelBalancer = "tunnel-groups"
 	// Names a relay asks its servers for through a group's tunnel, which the
 	// server hands to its own Caddy, for relays alone: a device never may.
 	internalZone = "dotdash.internal"
@@ -137,8 +141,8 @@ type gwOptions struct {
 	viaFingerprint string
 	ipv6           string // allow, or block
 	probeURL       string
-	tunnelGroup    string // "": the first group
-	listen         string // the subscriptions and tunnel inbounds'
+	tunnelGroups   []string // none: the first group
+	listen         string   // the subscriptions and tunnel inbounds'
 }
 
 var gwEnums = map[string][]string{
@@ -192,10 +196,13 @@ func gatewayOptions(target any) (gwOptions, error) {
 			}
 			o.listen = s
 		case "tunnelGroup":
-			if s != "" && !upstreamGroupRE.MatchString(s) {
-				return o, errors.New(`"$gateway": "tunnelGroup" is not a group's name`)
+			if s == "" {
+				break
 			}
-			o.tunnelGroup = s
+			o.tunnelGroups = strings.Split(s, ",")
+			if slices.ContainsFunc(o.tunnelGroups, func(g string) bool { return !upstreamGroupRE.MatchString(g) }) {
+				return o, errors.New(`"$gateway": "tunnelGroup" is not a group's name, or several, comma-separated`)
+			}
 		default:
 			return o, fmt.Errorf(`"$gateway" takes servers, via, serverLink, viaLink, viaFingerprint, ipv6, probeURL, tunnelGroup and listen, and this one also holds %q`, k)
 		}
@@ -301,12 +308,27 @@ func gateway(target any) (envconf.Resolution, error) {
 		}
 	}
 	groups := gatewayGroups(lines, hops, o)
-	if len(groups) > 0 && !slices.ContainsFunc(groups, func(g gwGroup) bool { return g.name == o.tunnelGroup }) {
-		if o.tunnelGroup != "" {
-			fmt.Fprintf(os.Stderr, "WARN: $gateway: tunnelGroup names %s, which %s has no line for: the tunnel goes to the first group\n", o.tunnelGroup, o.servers)
+	// The tunnel groups that have a line, each once; with none, the first.
+	var tunnel, unknown []string
+	for _, name := range o.tunnelGroups {
+		switch {
+		case slices.Contains(tunnel, name):
+		case slices.ContainsFunc(groups, func(g gwGroup) bool { return g.name == name }):
+			tunnel = append(tunnel, name)
+		default:
+			unknown = append(unknown, name)
 		}
-		o.tunnelGroup = groups[0].name
 	}
+	if len(groups) > 0 {
+		to := strings.Join(tunnel, ", ")
+		if len(tunnel) == 0 {
+			tunnel, to = []string{groups[0].name}, "the first group"
+		}
+		if len(unknown) > 0 {
+			fmt.Fprintf(os.Stderr, "WARN: $gateway: tunnelGroup names %s, which %s has no line for: the tunnel goes to %s\n", strings.Join(unknown, ", "), o.servers, to)
+		}
+	}
+	o.tunnelGroups = tunnel
 	gw.next.groups, gw.next.opts = groups, o
 	doc := gatewayDoc(groups, o, gw.prefixes)
 	routing, _ := json.Marshal(doc["routing"])
@@ -414,12 +436,15 @@ func gatewayDoc(groups []gwGroup, o gwOptions, prefixes map[string][]string) map
 }
 
 // gatewayRouting is the routing: a balancer per group, falling back to its
-// own first leg, and the rules, each tagged so a replace can be read back:
+// own first leg; with several tunnel groups, one over all their legs,
+// falling back to the first group's first leg; and the rules, each tagged so
+// a replace can be read back:
 //
 //	ipv6       an IPv6 destination: block (ipv6 block only)
 //	internal   a device asking for a dotdash.internal name: block
 //	probe-<leg> the agent's probe of one leg: that leg
-//	tunnel     a cover app's tunnel host: the tunnel group
+//	tunnel     a cover app's tunnel host: the tunnel group, or the balancer
+//	           over the tunnel groups, whichever leg of theirs answers first
 //	sub-<g>-<digest> a subscription whose token's prefix is <g>'s: <g>
 //	users-<g>  a device of <g>, named <device>@<g>: <g>
 //	block      anything else: block
@@ -441,7 +466,11 @@ func gatewayRouting(groups []gwGroup, o gwOptions, prefixes map[string][]string)
 		}
 	}
 	if len(groups) > 0 {
-		rule("tunnel", map[string]any{"inboundTag": []string{"tunnel"}, "balancerTag": o.tunnelGroup})
+		to := o.tunnelGroups[0]
+		if len(o.tunnelGroups) > 1 {
+			to = gwTunnelBalancer
+		}
+		rule("tunnel", map[string]any{"inboundTag": []string{"tunnel"}, "balancerTag": to})
 	}
 	for _, g := range groups {
 		if p := prefixes[g.name]; len(p) > 0 {
@@ -460,6 +489,15 @@ func gatewayRouting(groups []gwGroup, o gwOptions, prefixes map[string][]string)
 		rule("users-"+g.name, map[string]any{"user": []string{"regexp:@" + g.name + "$"}, "balancerTag": g.name})
 		balancers = append(balancers, map[string]any{"tag": g.name, "selector": []string{g.name + "-"},
 			"strategy": map[string]any{"type": "leastPing"}, "fallbackTag": g.legs[0].tag})
+	}
+	if len(o.tunnelGroups) > 1 {
+		selector := make([]string, len(o.tunnelGroups))
+		for i, name := range o.tunnelGroups {
+			selector[i] = name + "-"
+		}
+		first := groups[slices.IndexFunc(groups, func(g gwGroup) bool { return g.name == o.tunnelGroups[0] })]
+		balancers = append(balancers, map[string]any{"tag": gwTunnelBalancer, "selector": selector,
+			"strategy": map[string]any{"type": "leastPing"}, "fallbackTag": first.legs[0].tag})
 	}
 	rule("block", map[string]any{"network": "tcp,udp", "outboundTag": "block"})
 	r := map[string]any{"rules": rules}

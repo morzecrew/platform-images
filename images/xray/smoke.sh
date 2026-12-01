@@ -905,8 +905,8 @@ gw_config "${WORK}/gw-xr" '"serverLink": "xhttp-reality", "ipv6": "block", "tunn
 gw_run "XHTTP with REALITY to one group, ipv6 block" "${WORK}/gw-xr"
 gw_config "${WORK}/gw-via" '"via": "/run/secrets/gw_via", "viaLink": "xhttp", "viaFingerprint": "none"'
 gw_run "through two relays, by XHTTP" "${WORK}/gw-via"
-gw_config "${WORK}/gw-via-reality" '"via": "/run/secrets/gw_via"'
-gw_run "through two relays, by REALITY" "${WORK}/gw-via-reality"
+gw_config "${WORK}/gw-via-reality" '"via": "/run/secrets/gw_via", "tunnelGroup": "b,a"'
+gw_run "through two relays, by REALITY, the tunnel through both groups" "${WORK}/gw-via-reality"
 mkdir -p "${WORK}/gw-idle" && cp "${WORK}/gw-reality/"*.json "${WORK}/gw-idle/"
 sed -i 's#/run/secrets/gw_servers#/run/secrets/gw_idle#' "${WORK}/gw-idle/gateway.json"
 gw_run "idle, with no server yet" "${WORK}/gw-idle"
