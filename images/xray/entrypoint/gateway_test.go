@@ -244,10 +244,14 @@ func TestParseServersRefusals(t *testing.T) {
 func tunnelTo(to, balancer string) func(t *testing.T, doc map[string]any) {
 	return func(t *testing.T, doc map[string]any) {
 		routing := doc["routing"].(map[string]any)
+		var went any
 		for _, r := range routing["rules"].([]any) {
-			if r := r.(map[string]any); r["ruleTag"] == "tunnel" && r["balancerTag"] != to {
-				t.Errorf("the tunnel goes to %v, not %s", r["balancerTag"], to)
+			if r := r.(map[string]any); r["ruleTag"] == "tunnel" {
+				went = r["balancerTag"]
 			}
+		}
+		if went != to {
+			t.Errorf("the tunnel goes to %v, not %s", went, to)
 		}
 		got := ""
 		for _, b := range routing["balancers"].([]any) {
