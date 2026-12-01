@@ -64,9 +64,9 @@ func asJSON(t *testing.T, c *envconf.Config) map[string]any {
 
 // failsClosed checks the three rules on a gateway's config: the default
 // outbound a blackhole, each balancer falling back to its own group's first
-// leg, and a last rule that blocks; and that each rule sends a group's
-// traffic to that group alone, after the rule that keeps devices from the
-// internal names.
+// leg, the tunnel's over several groups to a leg of its first group, and a
+// last rule that blocks; and that each rule sends a group's traffic to that
+// group alone, after the rule that keeps devices from the internal names.
 func failsClosed(t *testing.T, doc map[string]any, groups []string) {
 	t.Helper()
 	outs, _ := doc["outbounds"].([]any)
@@ -79,19 +79,38 @@ func failsClosed(t *testing.T, doc map[string]any, groups []string) {
 	}
 	routing := doc["routing"].(map[string]any)
 	balancers, _ := routing["balancers"].([]any)
-	if len(balancers) != len(groups) {
-		t.Errorf("%d balancers for groups %v", len(balancers), groups)
-	}
-	for i, b := range balancers {
+	own, tunnel := 0, false
+	for _, b := range balancers {
 		b := b.(map[string]any)
-		g := groups[i]
 		fb, _ := b["fallbackTag"].(string)
+		if b["tag"] == gwTunnelBalancer {
+			tunnel = true
+			sel, _ := b["selector"].([]any)
+			if len(sel) < 2 || !strings.HasPrefix(fb, fmt.Sprint(sel[0])) || !tags[fb] {
+				t.Errorf("the tunnel's balancer %v does not fall back to a leg of its first group", b)
+			}
+			for _, p := range sel {
+				if g, ok := strings.CutSuffix(fmt.Sprint(p), "-"); !ok || !slices.Contains(groups, g) {
+					t.Errorf("the tunnel's balancer %v selects %v, not a group's legs", b, p)
+				}
+			}
+			continue
+		}
+		if own == len(groups) {
+			t.Errorf("balancer %v, past one per group %v", b, groups)
+			continue
+		}
+		g := groups[own]
+		own++
 		if b["tag"] != g || fmt.Sprint(b["selector"]) != "["+g+"-]" || !strings.HasPrefix(fb, g+"-") || !tags[fb] {
 			t.Errorf("balancer %v does not fall back to a leg of its own group %s", b, g)
 		}
 		if strings.Contains(g, "-") {
 			t.Errorf("group %s has a dash, which another's selector would take", g)
 		}
+	}
+	if own != len(groups) {
+		t.Errorf("%d balancers for groups %v", own, groups)
 	}
 	rules := routing["rules"].([]any)
 	last := rules[len(rules)-1].(map[string]any)
@@ -124,7 +143,7 @@ func failsClosed(t *testing.T, doc map[string]any, groups []string) {
 				t.Errorf("rule %v probes another leg", r)
 			}
 		case tag == "tunnel":
-			if !slices.Contains(groups, fmt.Sprint(r["balancerTag"])) {
+			if to := fmt.Sprint(r["balancerTag"]); !slices.Contains(groups, to) && !(to == gwTunnelBalancer && tunnel) {
 				t.Errorf("the tunnel goes to %v", r["balancerTag"])
 			}
 		case tag == "ipv6":
@@ -220,6 +239,33 @@ func TestParseServersRefusals(t *testing.T) {
 	}
 }
 
+// tunnelTo checks where the tunnel rule goes, and the tunnel's own balancer,
+// as JSON, or that there is none.
+func tunnelTo(to, balancer string) func(t *testing.T, doc map[string]any) {
+	return func(t *testing.T, doc map[string]any) {
+		routing := doc["routing"].(map[string]any)
+		var went any
+		for _, r := range routing["rules"].([]any) {
+			if r := r.(map[string]any); r["ruleTag"] == "tunnel" {
+				went = r["balancerTag"]
+			}
+		}
+		if went != to {
+			t.Errorf("the tunnel goes to %v, not %s", went, to)
+		}
+		got := ""
+		for _, b := range routing["balancers"].([]any) {
+			if b.(map[string]any)["tag"] == gwTunnelBalancer {
+				j, _ := json.Marshal(b)
+				got = string(j)
+			}
+		}
+		if got != balancer {
+			t.Errorf("the tunnel's balancer\n got %s\nwant %s", got, balancer)
+		}
+	}
+}
+
 // Every shape the relay takes keeps the three rules and isolates its groups.
 func TestGatewayShapes(t *testing.T) {
 	two := server1("a", "a1.example.com,a2.example.com", clientA, "xr=8444,0a1b", "address=192.0.2.1,192.0.2.2") + "\n" + server1("b", "b.example.com", clientB) + "\n"
@@ -241,14 +287,14 @@ func TestGatewayShapes(t *testing.T) {
 		{name: "via, by XHTTP", servers: two, via: hops, opts: `"viaLink": "xhttp", "viaFingerprint": "none"`, groups: []string{"a", "b"},
 			legs: map[string][]string{"a": {"a-v0 r1.example.net:443 xhttp", "a-v1 z.example.net:443 xhttp"}, "b": {"b-v0 r1.example.net:443 xhttp", "b-v1 z.example.net:443 xhttp"}}},
 		{name: "ipv6 block", servers: two, opts: `"ipv6": "block", "tunnelGroup": "b"`, groups: []string{"a", "b"},
-			legs: map[string][]string{"a": {"a-0 192.0.2.1:443 raw", "a-1 192.0.2.2:443 raw"}, "b": {"b-0 b.example.com:443 raw"}},
-			check: func(t *testing.T, doc map[string]any) {
-				for _, r := range doc["routing"].(map[string]any)["rules"].([]any) {
-					if r := r.(map[string]any); r["ruleTag"] == "tunnel" && r["balancerTag"] != "b" {
-						t.Errorf("the tunnel goes to %v, not tunnelGroup b", r["balancerTag"])
-					}
-				}
-			}},
+			legs:  map[string][]string{"a": {"a-0 192.0.2.1:443 raw", "a-1 192.0.2.2:443 raw"}, "b": {"b-0 b.example.com:443 raw"}},
+			check: tunnelTo("b", "")},
+		{name: "a tunnel through two groups, to whichever leg answers first", servers: two, opts: `"tunnelGroup": "b,a"`, groups: []string{"a", "b"},
+			legs:  map[string][]string{"a": {"a-0 192.0.2.1:443 raw", "a-1 192.0.2.2:443 raw"}, "b": {"b-0 b.example.com:443 raw"}},
+			check: tunnelTo(gwTunnelBalancer, `{"fallbackTag":"b-0","selector":["b-","a-"],"strategy":{"type":"leastPing"},"tag":"tunnel-groups"}`)},
+		{name: "a tunnel through two groups, via", servers: two, via: hops, opts: `"tunnelGroup": "a,b"`, groups: []string{"a", "b"},
+			legs:  map[string][]string{"a": {"a-v0 r1.example.net:443 raw", "a-v1 z.example.net:443 raw"}, "b": {"b-v0 r1.example.net:443 raw", "b-v1 z.example.net:443 raw"}},
+			check: tunnelTo(gwTunnelBalancer, `{"fallbackTag":"a-v0","selector":["a-","b-"],"strategy":{"type":"leastPing"},"tag":"tunnel-groups"}`)},
 		{name: "idle, with no server yet", servers: "# server/1 lines, as each server's relay-config prints them\n", groups: nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -376,14 +422,39 @@ func TestGatewayResolves(t *testing.T) {
 		}
 	}
 
-	// An unknown tunnelGroup: said, and the first group's.
-	warned := stderr(t, func() {
-		if _, _, err := gwSource(t, server1("a", "a.example.com", clientA), "", `"tunnelGroup": "zz"`); err != nil {
-			t.Error(err)
+	// A tunnelGroup no line names: said, and left out; with none left, the
+	// first group's.
+	for _, tc := range []struct {
+		groups, unknown, to string
+		want                []string
+	}{
+		{"b", "", "", []string{"b"}},
+		{"zz", "zz", "the first group", []string{"a"}},
+		{"zz,yy", "zz, yy", "the first group", []string{"a"}},
+		{"zz,b,a,b", "zz", "b, a", []string{"b", "a"}},
+	} {
+		warned := stderr(t, func() {
+			if _, _, err := gwSource(t, server1("a", "a.example.com", clientA)+"\n"+server1("b", "b.example.com", clientB), "", `"tunnelGroup": "`+tc.groups+`"`); err != nil {
+				t.Error(err)
+			}
+		})
+		said := tc.unknown == "" && !strings.Contains(warned, "tunnelGroup") ||
+			strings.Contains(warned, "tunnelGroup names "+tc.unknown+", which ") && strings.Contains(warned, " has no line for: the tunnel goes to "+tc.to+"\n")
+		if !said || !slices.Equal(gw.opts.tunnelGroups, tc.want) {
+			t.Errorf("tunnelGroup %s: warned %q, tunnel to %v", tc.groups, warned, gw.opts.tunnelGroups)
 		}
-	})
-	if !strings.Contains(warned, "tunnelGroup names zz") || gw.opts.tunnelGroup != "a" {
-		t.Errorf("warned %q, tunnel to %s", warned, gw.opts.tunnelGroup)
+	}
+}
+
+// With one tunnel group, the config is the one it was before tunnelGroup took
+// several.
+func TestGatewayOneTunnelGroup(t *testing.T) {
+	_, configs, err := gwSource(t, server1("a", "a1.example.com,a2.example.com", clientA)+"\n"+server1("b", "b.example.com", clientB)+"\n", "", `"tunnelGroup": "b"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(configs[0].Out)); got != gwOneTunnelGroup {
+		t.Errorf("one tunnel group\n got %s\nwant %s", got, gwOneTunnelGroup)
 	}
 }
 
@@ -395,6 +466,8 @@ func TestGatewayRefusals(t *testing.T) {
 		{"an option that is not a string", ok, "", `"ipv6": true`, `"$gateway": "ipv6" is not a string`},
 		{"a probe URL that is not one", ok, "", `"probeURL": "ftp://x"`, `"$gateway": "probeURL" is not an http or https URL`},
 		{"a listen address that is a name", ok, "", `"listen": "caddy"`, `"$gateway": "listen" is not an IP address`},
+		{"a tunnelGroup with an empty name", ok, "", `"tunnelGroup": "a,"`, `"$gateway": "tunnelGroup" is not a group's name, or several, comma-separated`},
+		{"a tunnelGroup with a space", ok, "", `"tunnelGroup": "a, b"`, `"$gateway": "tunnelGroup" is not a group's name`},
 		{"a malformed server line", ok + "\n\n" + server1("b-c", "b.example.com", clientB), "", "", "servers line 3: the name is not 1 to 16"},
 		{"a legacy via line", ok, "r1.example.net site.example " + strings.Repeat("P", 43) + " ab none", "", "via line 1: not a relay/1 line"},
 		{"an xhttp via with no path", ok, relay1("y", "0123456789abcdef"), `"viaLink": "xhttp"`, "via line 1: viaLink xhttp goes through each relay's own site"},
@@ -455,3 +528,7 @@ func TestGatewayRefusals(t *testing.T) {
 		})
 	}
 }
+
+// $gateway's config for groups a, of two servers, and b, tunnelGroup b, as
+// it was before tunnelGroup took several.
+const gwOneTunnelGroup = `{"burstObservatory":{"pingConfig":{"destination":"https://www.gstatic.com/generate_204","interval":"30s","sampling":1},"subjectSelector":["a-","b-"]},"inbounds":[{"listen":"0.0.0.0","port":10810,"protocol":"http","tag":"subscriptions"},{"listen":"0.0.0.0","port":10811,"protocol":"http","tag":"tunnel"},{"listen":"127.0.0.1","port":10900,"protocol":"http","tag":"probe-a-0"},{"listen":"127.0.0.1","port":10901,"protocol":"http","tag":"probe-a-1"},{"listen":"127.0.0.1","port":10902,"protocol":"http","tag":"probe-b-0"}],"outbounds":[{"protocol":"blackhole","tag":"block"},{"protocol":"vless","settings":{"address":"a1.example.com","encryption":"mlkem768x25519plus.native.0rtt.Zz","flow":"xtls-rprx-vision","id":"3f2c1f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f","port":443},"streamSettings":{"network":"raw","realitySettings":{"fingerprint":"chrome","password":"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ","serverName":"a1.example.com","shortId":"a1b2"},"security":"reality","sockopt":{"tcpUserTimeout":15000}},"tag":"a-0"},{"protocol":"vless","settings":{"address":"a2.example.com","encryption":"mlkem768x25519plus.native.0rtt.Zz","flow":"xtls-rprx-vision","id":"3f2c1f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f","port":443},"streamSettings":{"network":"raw","realitySettings":{"fingerprint":"chrome","password":"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ","serverName":"a2.example.com","shortId":"a1b2"},"security":"reality","sockopt":{"tcpUserTimeout":15000}},"tag":"a-1"},{"protocol":"vless","settings":{"address":"b.example.com","encryption":"mlkem768x25519plus.native.0rtt.Zz","flow":"xtls-rprx-vision","id":"6b1d2c3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e","port":443},"streamSettings":{"network":"raw","realitySettings":{"fingerprint":"chrome","password":"QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ","serverName":"b.example.com","shortId":"a1b2"},"security":"reality","sockopt":{"tcpUserTimeout":15000}},"tag":"b-0"}],"routing":{"balancers":[{"fallbackTag":"a-0","selector":["a-"],"strategy":{"type":"leastPing"},"tag":"a"},{"fallbackTag":"b-0","selector":["b-"],"strategy":{"type":"leastPing"},"tag":"b"}],"rules":[{"domain":["domain:dotdash.internal"],"outboundTag":"block","ruleTag":"internal","user":["regexp:@"]},{"inboundTag":["probe-a-0"],"outboundTag":"a-0","ruleTag":"probe-a-0"},{"inboundTag":["probe-a-1"],"outboundTag":"a-1","ruleTag":"probe-a-1"},{"inboundTag":["probe-b-0"],"outboundTag":"b-0","ruleTag":"probe-b-0"},{"balancerTag":"b","inboundTag":["tunnel"],"ruleTag":"tunnel"},{"balancerTag":"a","ruleTag":"users-a","user":["regexp:@a$"]},{"balancerTag":"b","ruleTag":"users-b","user":["regexp:@b$"]},{"network":"tcp,udp","outboundTag":"block","ruleTag":"block"}]}}`
