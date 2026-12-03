@@ -37,6 +37,8 @@
 // derived from that seed for that name (hysteria2.go),
 // or exactly {"$proxy": "/absolute/path"} with a socks or http outbound's
 // settings, split from the [user:pass@]host:port in that file, or exactly
+// {"$accounts": "/absolute/path"} with an http or socks inbound's accounts,
+// one per user:password line of that file (accounts.go), or exactly
 // {"$wireguard": "/absolute/path"} with a wireguard outbound's settings, from
 // the wg-quick client config in that file, or exactly
 // {"$upstreams": "/absolute/path"} with an outbounds array, one outbound per
@@ -221,6 +223,7 @@ var references = []envconf.Reference{
 	{Key: "$hysteriaUsers", Resolve: hysteriaUsers, Value: hysteriaUsersKeyed},
 	{Key: "$selfSigned", Value: selfSigned},
 	{Key: "$proxy", Resolve: proxy},
+	{Key: "$accounts", Resolve: accounts},
 	{Key: "$wireguard", Resolve: wireguard},
 	{Key: "$upstreams", Resolve: upstreams},
 	{Key: "$subscription", Resolve: subscription},
@@ -248,6 +251,9 @@ func resolveDir(dir string) ([]*envconf.Config, error) {
 		}
 		c, err := envconf.ResolveFile(p, references)
 		if err != nil {
+			return nil, err
+		}
+		if err := accountsCheck(c); err != nil {
 			return nil, err
 		}
 		configs = append(configs, c)

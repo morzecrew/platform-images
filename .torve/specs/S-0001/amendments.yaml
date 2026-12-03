@@ -928,9 +928,9 @@ amendments:
         before: 8756b2e187975bd3/9e62c124a404b61d
         after: a3e9513142ab25ed/9e62c124a404b61d
     md: >-
-      A dotdash canary watched one server or relay, with its transports chosen by hand
-      to match, so covering a relay in two groups and their servers took a box each.
-      One canary now checks several targets, each a machine checked as one group's
+      A dotdash canary watched one server or relay, with its transports chosen by
+      hand to match, so covering a relay in two groups and their servers took a box
+      each. One canary now checks several targets, each a machine checked as one group's
       device, from one managed secret the manager renders, a canary/1 line per target.
       `$canary` builds from it, as `$gateway` does from a relay's servers, the probe
       and UDP inbounds per target and transport on fixed ports, the outbounds shaped
@@ -939,6 +939,57 @@ amendments:
       alone in a file, and no other file may add outbounds or routing; an empty or
       missing file starts Xray with no check. The line is a credential, so a refusal
       names its number and key alone.
+  - id: A-27
+    at: '2026-12-03T17:57:31Z'
+    title: >-
+      xray resolves a proxy inbound's logins from one list ($accounts)
+    changes:
+      - subject: D-18
+        field: text
+        before: >-
+          No entrypoint renders configuration through a templating engine; each image
+          uses its server's native expansion. xray's and mihomo's servers have none,
+          so their entrypoints replace a JSON object that is exactly `{"$file": "<absolute
+          path>"}` with the value that file yields, xray's also `{"$vlessDecryption":
+          "<absolute path>"}`, `{"$vlessClients": "<absolute path>"}` or `{"$vlessClients":
+          {"devices": "<absolute path>", "relays": "<absolute path>" or an array of
+          relay/1 lines, "seed": "<absolute path>"}}`, `{"$hysteriaUsers": "<absolute
+          path>"}` or `{"$hysteriaUsers": {"clients": "<absolute path>", "key": "<absolute
+          path>"}}`, `{"$selfSigned": {"seed": "<absolute path>", "name": "<DNS name>"}}`,
+          `{"$proxy": "<absolute path>"}`, `{"$wireguard": "<absolute path>"}`, `{"$upstreams":
+          "<absolute path>"}`, `{"$subscription": "<absolute path>"}`, `{"$gateway":
+          {"servers": "<absolute path>", ...}}`, `{"$gatewayClients": "vless", "hysteria"
+          or {"hysteria": "<absolute path>"}}` or `{"$canary": {"targets": "<absolute
+          path>", "udp_target": "<host>:<port>"}}`, and substitute nothing else.
+        after: >-
+          No entrypoint renders configuration through a templating engine; each image
+          uses its server's native expansion. xray's and mihomo's servers have none,
+          so their entrypoints replace a JSON object that is exactly `{"$file": "<absolute
+          path>"}` with the value that file yields, xray's also `{"$vlessDecryption":
+          "<absolute path>"}`, `{"$vlessClients": "<absolute path>"}` or `{"$vlessClients":
+          {"devices": "<absolute path>", "relays": "<absolute path>" or an array of
+          relay/1 lines, "seed": "<absolute path>"}}`, `{"$hysteriaUsers": "<absolute
+          path>"}` or `{"$hysteriaUsers": {"clients": "<absolute path>", "key": "<absolute
+          path>"}}`, `{"$selfSigned": {"seed": "<absolute path>", "name": "<DNS name>"}}`,
+          `{"$proxy": "<absolute path>"}`, `{"$accounts": "<absolute path>"}`, `{"$wireguard":
+          "<absolute path>"}`, `{"$upstreams": "<absolute path>"}`, `{"$subscription":
+          "<absolute path>"}`, `{"$gateway": {"servers": "<absolute path>", ...}}`,
+          `{"$gatewayClients": "vless", "hysteria" or {"hysteria": "<absolute path>"}}`
+          or `{"$canary": {"targets": "<absolute path>", "udp_target": "<host>:<port>"}}`,
+          and substitute nothing else.
+      - subject: D-18
+        field: fingerprint
+        before: a3e9513142ab25ed/9e62c124a404b61d
+        after: 78a5491802b34668/9e62c124a404b61d
+    md: >-
+      A forward proxy for machines' object-store and git traffic (dotdash-utils' sync-proxy)
+      gives each machine a login of its own, so one is revoked by deleting its line.
+      Written as `{"$file": ...}` pairs, every login took two secrets and a template
+      edit. `$accounts` resolves one list, a `user:password` per line with an optional
+      comment naming the machine, to the `accounts` Xray's http and socks inbounds
+      both take. Neither inbound asks for a login once it has none, so a list that
+      comes to no account is refused rather than opening the proxy, and a refusal
+      names the line, never a user or a password.
 editorial:
   - subject: D-5
     field: text
