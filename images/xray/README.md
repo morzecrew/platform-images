@@ -80,6 +80,7 @@ of these. Everything else in the config stays as written.
 | `{"$hysteriaUsers": {"clients": …, "key": …}}` | the same, each device's password derived from its id under the key (see below) |
 | `{"$selfSigned": {"seed": …, "name": …}}` | an element of `tlsSettings.certificates`: a certificate and key derived from the seed for the name, the same everywhere (see below) |
 | `{"$proxy": "/abs/path"}` | a socks or http outbound's `settings`, split from the `[user:pass@]host:port` in the file (see below) |
+| `{"$accounts": "/abs/path"}` | an http or socks inbound's `accounts`, one per `user:password` line of the file (see below) |
 | `{"$wireguard": "/abs/path"}` | a wireguard outbound's `settings`, from the wg-quick client config in the file (see below) |
 | `{"$upstreams": "/abs/path"}` | an `outbounds` array, one socks, http or wireguard outbound per line of the file (see below) |
 | `{"$subscription": "/abs/path"}` | the `outbounds` array of the Xray config the first URL in the file to answer serves, kept current (see below) |
@@ -121,7 +122,7 @@ file, the JSON path and the referenced path, never a value.
   missing), over 64 KiB, not UTF-8, or holding a NUL byte. These are the
   checks the shared `_FILE` contract makes.
 - An object holding `$file`, `$vlessDecryption`, `$vlessClients`,
-  `$hysteriaUsers`, `$proxy`, `$wireguard` or `$upstreams` and any other key, or a path that is not an absolute path in a string
+  `$hysteriaUsers`, `$proxy`, `$accounts`, `$wireguard` or `$upstreams` and any other key, or a path that is not an absolute path in a string
   (`$vlessClients` also takes [an object](#a-servers-relays), and so does
   [`$hysteriaUsers`](#hysteria2-passwords-from-a-key); `$gateway`,
   `$gatewayClients`, [`$canary`](#a-dotdash-canarys-targets) and
@@ -130,6 +131,7 @@ file, the JSON path and the referenced path, never a value.
 - A seed file that is not exactly 128 hex characters.
 - A client list with a line it refuses (see below).
 - A proxy file that is not one `[user:pass@]host:port` (see below).
+- An accounts file with a line it refuses, or no account (see below).
 - Any file in `XRAY_SOURCE_DIR` that is not a `.json` file, such as `.yaml`,
   `.toml` or `.jsonc`. Xray's `-confdir` would read those too, and nothing
   would have resolved them.
@@ -356,6 +358,57 @@ the value or any part of it:
   become a port that nothing redacts. A proxy that asks for no login is
   written with a dotted name or an address.
 - A missing port, or one that is not a number from 1 to 65535.
+
+## A proxy's logins from one secret
+
+`{"$accounts": "/run/secrets/users"}` resolves to the `accounts` of an `http`
+or `socks` inbound, so a proxy this image serves has one login per machine,
+and one is revoked by deleting its line. The file holds one login per line:
+
+```text
+# <user>:<password> [# machine]
+relay-1:0f3c9a7e5b2d4c6a8e1f0b3d5c7a9e2f   # relay-1.example.net
+backup-host:Zx+3/q#9Lm=Tr8Wv2Kp7Yd4=
+```
+
+```json
+{"protocol": "http", "settings": {"accounts": {"$accounts": "/run/secrets/users"}}},
+{"protocol": "socks", "settings": {"auth": "password", "accounts": {"$accounts": "/run/secrets/users"}, "udp": false}}
+```
+
+```json
+[{"user": "relay-1", "pass": "0f3c9a7e5b2d4c6a8e1f0b3d5c7a9e2f"}, {"user": "backup-host", "pass": "Zx+3/q#9Lm=Tr8Wv2Kp7Yd4="}]
+```
+
+Xray's two inbounds take the same `user` and `pass` keys, so one file serves
+both.
+
+- Whitespace around a line, blank lines and lines starting with `#` are
+  ignored. After the login, whitespace and a `#` start a comment, such as the
+  machine's name; Xray never sees it. A `#` with no whitespace before it is
+  part of the password.
+- The user is 1 to 64 of `a-z 0-9 . _ -`, starting with a letter or a digit,
+  and appears once.
+- The password is 20 to 255 visible ASCII characters, `!` to `~`, other than
+  `:`. The user ends at the first colon, as HTTP Basic splits it, and 255
+  bytes is the most a SOCKS5 login carries (RFC 1929).
+- **Set `"auth": "password"` on a socks inbound.** Without it Xray asks for
+  no login, whatever `accounts` holds. With it, Xray refuses SOCKS4, which
+  has no password, and takes HTTP proxy requests on the same port with the
+  same accounts.
+- The summary counts the accounts. Users and passwords are redacted from
+  `xray run -test` output like every other resolved value.
+
+Each of these exits 78. The message names the file and the line, never a
+user or a password:
+
+- More than one field before a comment, such as a password with a space.
+- No colon, a user outside its shape, or a password outside its shape,
+  each with its own message.
+- A user that appears twice.
+- No account at all once comments and blank lines are skipped. An `http`
+  inbound with no account asks no one for a login, so an empty list would
+  open the proxy to anyone who reaches it.
 
 ## A WireGuard upstream from one secret
 
@@ -1296,7 +1349,7 @@ and tzdata current.
   build (its tests run there), and the distroless runtime.
 - `patches/`: see [Patches](#patches).
 - `entrypoint/`: `xray-entrypoint`, standard library only, and its tests,
-  which cover every seed, client list and proxy refusal above, and each way
+  which cover every seed, client list, proxy and accounts refusal above, and each way
   a `fetch` can end, against a test server and proxy, and check that every
   shape of a gateway's config keeps its three rules that fail closed, and
   that a canary's outbounds are its templates' and its ports the layout
@@ -1316,7 +1369,9 @@ and tzdata current.
   and an http upstream with a password holding `:` and `@`, the healthcheck,
   `fetch` through the probe inbound and through a dead proxy, the refusals an
   operator is most likely to meet, and the absence of every secret from the
-  output, and that Xray takes each shape of a gateway's config and every
+  output, an http and a socks inbound letting in each login of one
+  `$accounts` list and refusing a client without one, and that Xray takes
+  each shape of a gateway's config and every
   check of a canary's, and starts on a canary with no target; a Hysteria2
   client pinned to `hysteria2-pin`'s pin, with `hysteria2-auth`'s password,
   getting through to a `$selfSigned` certificate and `$hysteriaUsers`'s

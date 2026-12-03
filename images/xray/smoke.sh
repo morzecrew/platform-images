@@ -36,6 +36,8 @@ HY2_PORT=$((BASE + 18))
 PROBE_H_PORT=$((BASE + 19))
 PROBE_HU_PORT=$((BASE + 20))
 PROBE_HP_PORT=$((BASE + 21))
+ACCT_SOCKS_PORT=$((BASE + 22))
+ACCT_HTTP_PORT=$((BASE + 23))
 HTTPD_PID=""
 TLSD_PID=""
 ALL_OUTPUT=""
@@ -118,14 +120,19 @@ RUN_ARGS=(--network host --userns keep-id:uid=65532,gid=65532)
 #   proves the certificate served and the password; with the client's UUID as
 #   its password; and pinned to the certificate the same seed gives another
 #   name. Neither of the last two may get through;
+# - a socks and an http inbound whose accounts are one $accounts list, which
+#   the direct outbound below takes to the target, so a 2xx through either
+#   with a login of the list proves the list, and a 407 or a refusal without
+#   one that neither opened to anyone;
 # - a direct outbound, allowed to reach loopback, where the probe's target is.
 #   Xray's default blocks private addresses for a proxied user;
 # - geoip and geosite rules, so -test fails if Xray cannot find and load the
 #   copied geodata where it looks by default.
 #
-#   config <dir> [id-json] [seeded-decryption-json] [clients-json] [socks-settings-json] [wireguard-settings-json] [certificate-json]
+#   config <dir> [id-json] [seeded-decryption-json] [clients-json] [socks-settings-json] [wireguard-settings-json] [certificate-json] [accounts-json]
 config() {
-	local id="${2:-}" seeded="${3:-}" clients="${4:-}" upstream="${5:-}" wireguard="${6:-}" certificate="${7:-}"
+	local id="${2:-}" seeded="${3:-}" clients="${4:-}" upstream="${5:-}" wireguard="${6:-}" certificate="${7:-}" accounts="${8:-}"
+	[ -n "${accounts}" ] || accounts='{"$accounts": "/run/secrets/proxy_accounts"}'
 	[ -n "${certificate}" ] || certificate="{\"\$selfSigned\": {\"seed\": \"/run/secrets/hy2_seed\", \"name\": \"${HY2_NAME}\"}}"
 	[ -n "${id}" ] || id='{"$file": "/run/secrets/vless_uuid"}'
 	[ -n "${seeded}" ] || seeded='{"$vlessDecryption": "/run/secrets/vless_seed"}'
@@ -179,7 +186,11 @@ config() {
 		                        "hysteriaSettings": {"version": 2}}},
 		    {"tag": "probe-h", "listen": "127.0.0.1", "port": ${PROBE_H_PORT}, "protocol": "http"},
 		    {"tag": "probe-hu", "listen": "127.0.0.1", "port": ${PROBE_HU_PORT}, "protocol": "http"},
-		    {"tag": "probe-hp", "listen": "127.0.0.1", "port": ${PROBE_HP_PORT}, "protocol": "http"}
+		    {"tag": "probe-hp", "listen": "127.0.0.1", "port": ${PROBE_HP_PORT}, "protocol": "http"},
+		    {"tag": "accounts-socks", "listen": "127.0.0.1", "port": ${ACCT_SOCKS_PORT}, "protocol": "socks",
+		     "settings": {"auth": "password", "accounts": ${accounts}, "udp": false}},
+		    {"tag": "accounts-http", "listen": "127.0.0.1", "port": ${ACCT_HTTP_PORT}, "protocol": "http",
+		     "settings": {"accounts": ${accounts}}}
 		  ],
 		  "outbounds": [
 		    {"tag": "direct", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}},
@@ -346,6 +357,14 @@ printf 'socks5://%s:%s@127.0.0.1:%s\n' "${PROXY_USER}" "${PROXY_PASS}" "${UP_SOC
 printf '%s:%s@127.0.0.1\n' "${PROXY_USER}" "${PROXY_PASS}" >"${WORK}/secrets/proxy_no_port"
 PROXY_PASS_LONE="lone-$$-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 printf '%s:%s\n' "${PROXY_USER}" "${PROXY_PASS_LONE}" >"${WORK}/secrets/proxy_no_host"
+# A proxy's logins, one per machine, as an operator keeps them: a comment, a
+# blank line, and a machine's name after a login. Section 11 refuses the
+# second file, whose password is a character short.
+ACCT_PASS_A="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+ACCT_PASS_B="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+printf '# <user>:<password> [# machine]\n\nrelay-1:%s   # relay-1.example.net\n\tbackup.host:%s\n' \
+	"${ACCT_PASS_A}" "${ACCT_PASS_B}" >"${WORK}/secrets/proxy_accounts"
+printf 'relay-1:%s\n' "${ACCT_PASS_A:0:19}" >"${WORK}/secrets/accounts_short"
 # A WireGuard client and the server it dials, both throwaway pairs made for
 # this test with `xray wg`. The client's file is a provider's export: a DNS
 # line and a script that only wg-quick acts on, which the image leaves out.
@@ -380,7 +399,8 @@ touch "${WORK}/www/generate_204"
 head -c 100000 /dev/zero >"${WORK}/www/down"
 printf '203.0.113.7\n' >"${WORK}/www/ip"
 SECRETS=("${uuid}" "${uuid^^}" "${ID_67}" "${ID_B}" "${decryption}" "${XHTTP_PATH}" "${SEED}" "${SEED_B64}" "${REALITY_KEY}" "${RELAY_SEED}" "${RELAY_VECTOR_ID}"
-	"${PROXY_USER}" "${PROXY_PASS}" "${PROXY_PASS_LONE}" "${PROXY_PASS##*@}" "${WG_CLIENT_KEY}" "${WG_PEER_KEY}")
+	"${PROXY_USER}" "${PROXY_PASS}" "${PROXY_PASS_LONE}" "${PROXY_PASS##*@}" "${WG_CLIENT_KEY}" "${WG_PEER_KEY}"
+	"${ACCT_PASS_A}" "${ACCT_PASS_A:0:19}" "${ACCT_PASS_B}")
 
 # client_value <command> <path> [args...]: one of the helper's client-side
 # subcommands, with the secrets mounted.
@@ -538,6 +558,8 @@ expect_in "summary shows where the socks upstream is" "${logs}" \
 	"outbounds[4].settings <- \$proxy /run/secrets/proxy_socks 127.0.0.1:${UP_SOCKS_PORT}   (/etc/xray/10-xray.json)"
 expect_in "summary shows where the http upstream is" "${logs}" \
 	"outbounds[5].settings <- \$proxy /run/secrets/proxy_http 127.0.0.1:${UP_HTTP_PORT}   (/etc/xray/10-xray.json)"
+expect_in "summary counts the accounts" "${logs}" \
+	"inbounds[21].settings.accounts <- \$accounts /run/secrets/proxy_accounts (2 accounts)   (/etc/xray/10-xray.json)"
 expect_in "summary shows the WireGuard peer's endpoint" "${logs}" \
 	"outbounds[7].settings <- \$wireguard /run/secrets/wg_conf 127.0.0.1:${WG_PORT}   (/etc/xray/10-xray.json)"
 expect_in "summary lists the upstreams by tag, name and endpoint, the pinned one first" "${logs}" \
@@ -630,6 +652,23 @@ code="$(curl --noproxy '' -s -o /dev/null -w '%{http_code}' --max-time 10 \
 	-x "http://127.0.0.1:${PROBE_UP2_PORT}" "http://192.0.2.1/generate_204" || true)"
 [ "${code}" = 200 ] || fail "upstream-b2, the wireguard:// line, did not get through its peer (${code})"
 echo "ok: one \$upstreams list makes an http, a socks and a wireguard outbound, in a second file Xray merges, the pinned line first"
+# acct <proxy> [user:password]: the status a request through the proxy gets,
+# 000 when it gets none.
+acct() {
+	curl --noproxy '' -s -o /dev/null -w '%{http_code}' --max-time 10 -x "$1" ${2:+--proxy-user "$2"} \
+		"http://127.0.0.1:${TARGET_PORT}/generate_204" || true
+}
+[ "$(acct "http://127.0.0.1:${ACCT_HTTP_PORT}" "relay-1:${ACCT_PASS_A}")" = 200 ] || fail "the first login did not get through the http inbound"
+[ "$(acct "http://127.0.0.1:${ACCT_HTTP_PORT}" "backup.host:${ACCT_PASS_B}")" = 200 ] || fail "the second login did not get through the http inbound"
+[ "$(acct "socks5h://127.0.0.1:${ACCT_SOCKS_PORT}" "relay-1:${ACCT_PASS_A}")" = 200 ] || fail "the first login did not get through the socks inbound"
+[ "$(acct "socks5h://127.0.0.1:${ACCT_SOCKS_PORT}" "backup.host:${ACCT_PASS_B}")" = 200 ] || fail "the second login did not get through the socks inbound"
+echo "ok: each login of one \$accounts list gets through an http and a socks inbound"
+[ "$(acct "http://127.0.0.1:${ACCT_HTTP_PORT}")" = 407 ] || fail "the http inbound let a client without a login through"
+[ "$(acct "http://127.0.0.1:${ACCT_HTTP_PORT}" "relay-1:${ACCT_PASS_B}")" = 407 ] || fail "the http inbound took another line's password"
+[ "$(acct "socks5h://127.0.0.1:${ACCT_SOCKS_PORT}")" = 000 ] || fail "the socks inbound let a client without a login through"
+[ "$(acct "socks5h://127.0.0.1:${ACCT_SOCKS_PORT}" "relay-1:${ACCT_PASS_B}")" = 000 ] || fail "the socks inbound took another line's password"
+[ "$(acct "socks4a://127.0.0.1:${ACCT_SOCKS_PORT}")" = 000 ] || fail "the socks inbound took SOCKS4, which has no password"
+echo "ok: both refuse a client without a login, with another line's password, and SOCKS4"
 logs="$("${ENGINE}" logs "${CTR}" 2>&1)"
 ALL_OUTPUT+="${logs}"
 
@@ -1089,6 +1128,11 @@ refuse "a subscription proxy with a login, which the environment would show" \
 	"XRAY_SUBSCRIPTION_PROXY holds a login" "${WORK}/conf" -e XRAY_SUBSCRIPTION_PROXY=socks5://u:p@127.0.0.1:1
 refuse "a subscription cache in the source directory, whose files it would replace" \
 	"XRAY_SUBSCRIPTION_CACHE (/etc/xray) overlaps" "${WORK}/conf" -e XRAY_SUBSCRIPTION_CACHE=/etc/xray
+
+config "${WORK}/accounts-short" "" "" "" "" "" "" '{"$accounts": "/run/secrets/accounts_short"}'
+refuse "an accounts list with a password a character short" \
+	"inbounds[20].settings.accounts: /run/secrets/accounts_short line 1: the password is shorter than 20 characters" \
+	"${WORK}/accounts-short"
 
 # RE2 has no lookahead. Found at deployment, not as an unhealthy container.
 refuse "a healthcheck expression that does not compile" \

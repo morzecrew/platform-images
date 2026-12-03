@@ -280,11 +280,12 @@ decisions:
       lines, "seed": "<absolute path>"}}`, `{"$hysteriaUsers": "<absolute path>"}`
       or `{"$hysteriaUsers": {"clients": "<absolute path>", "key": "<absolute path>"}}`,
       `{"$selfSigned": {"seed": "<absolute path>", "name": "<DNS name>"}}`, `{"$proxy":
-      "<absolute path>"}`, `{"$wireguard": "<absolute path>"}`, `{"$upstreams": "<absolute
-      path>"}`, `{"$subscription": "<absolute path>"}`, `{"$gateway": {"servers":
-      "<absolute path>", ...}}`, `{"$gatewayClients": "vless", "hysteria" or {"hysteria":
-      "<absolute path>"}}` or `{"$canary": {"targets": "<absolute path>", "udp_target":
-      "<host>:<port>"}}`, and substitute nothing else.
+      "<absolute path>"}`, `{"$accounts": "<absolute path>"}`, `{"$wireguard": "<absolute
+      path>"}`, `{"$upstreams": "<absolute path>"}`, `{"$subscription": "<absolute
+      path>"}`, `{"$gateway": {"servers": "<absolute path>", ...}}`, `{"$gatewayClients":
+      "vless", "hysteria" or {"hysteria": "<absolute path>"}}` or `{"$canary": {"targets":
+      "<absolute path>", "udp_target": "<host>:<port>"}}`, and substitute nothing
+      else.
     paths:
       - images/*/rootfs/entrypoint.sh
       - images/caddy/rootfs/Caddyfile
@@ -297,7 +298,7 @@ decisions:
     rationale: >-
       RFC 0001 row 5 (LOCKED). Held consistently, never defended. caddy's Dockerfile
       installs `gettext` (envsubst) "for hooks", which is in tension with it.
-    fingerprint: a3e9513142ab25ed/9e62c124a404b61d
+    fingerprint: 78a5491802b34668/9e62c124a404b61d
   - id: D-19
     grade: ASSUMED
     text: >-
