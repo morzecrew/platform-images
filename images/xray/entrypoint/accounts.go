@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/morzecrew/platform-images/shared/go/envconf"
@@ -84,4 +85,36 @@ func parseAccounts(s string) ([]account, error) {
 		return nil, errors.New("lists no account: every line is blank or a comment, and an inbound with no account asks no one for a login")
 	}
 	return list, nil
+}
+
+// The inbound an $accounts reference fills, as its path names it.
+var accountsPathRE = regexp.MustCompile(`^inbounds\[(\d+)\]\.settings\.accounts$`)
+
+// accountsCheck refuses a config whose accounts would not be asked for: a
+// list outside an http or socks inbound's settings.accounts, or a socks
+// inbound without "auth": "password", which Xray would serve to anyone with
+// its accounts ignored. An http inbound asks for a login once it has one.
+func accountsCheck(c *envconf.Config) error {
+	for _, r := range c.Refs {
+		if r.Kind != "$accounts" {
+			continue
+		}
+		m := accountsPathRE.FindStringSubmatch(r.Path)
+		if m == nil {
+			return fmt.Errorf(`%s: %s: "$accounts" goes in an http or socks inbound's settings.accounts`, c.Src, r.Path)
+		}
+		i, _ := strconv.Atoi(m[1])
+		in, _ := c.Doc.(map[string]any)["inbounds"].([]any)[i].(map[string]any)
+		settings, _ := in["settings"].(map[string]any)
+		switch in["protocol"] {
+		case "http":
+		case "socks":
+			if settings["auth"] != "password" {
+				return fmt.Errorf(`%s: %s: a socks inbound with "$accounts" needs "auth": "password" in its settings, or it asks no one for a login`, c.Src, r.Path)
+			}
+		default:
+			return fmt.Errorf(`%s: %s: "$accounts" goes in an http or socks inbound, and this one's protocol is %v`, c.Src, r.Path, in["protocol"])
+		}
+	}
+	return nil
 }

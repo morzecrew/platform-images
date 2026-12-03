@@ -126,3 +126,31 @@ func TestAccountsRefusals(t *testing.T) {
 		t.Errorf("a relative path: err = %v", err)
 	}
 }
+
+// A list Xray would ignore is refused before it starts: a socks inbound
+// without "auth": "password" serves anyone, and a list anywhere but an http
+// or socks inbound's settings.accounts asks no one for a login.
+func TestAccountsPlacement(t *testing.T) {
+	lists := t.TempDir()
+	list := write(t, filepath.Join(lists, "users"), "relay-1:"+passA+"\n", 0o600)
+	ref := `{"$accounts": "` + list + `"}`
+	for _, tc := range []struct{ name, config, want string }{
+		{"a socks inbound without auth", `{"inbounds": [{"protocol": "socks", "settings": {"accounts": ` + ref + `}}]}`, `inbounds[0].settings.accounts: a socks inbound with "$accounts" needs "auth": "password"`},
+		{"a socks inbound with noauth", `{"inbounds": [{"protocol": "http", "settings": {"accounts": ` + ref + `}}, {"protocol": "socks", "settings": {"auth": "noauth", "accounts": ` + ref + `}}]}`, `inbounds[1].settings.accounts: a socks inbound with "$accounts" needs "auth": "password"`},
+		{"another protocol", `{"inbounds": [{"protocol": "dokodemo-door", "settings": {"accounts": ` + ref + `}}]}`, `"$accounts" goes in an http or socks inbound, and this one's protocol is dokodemo-door`},
+		{"an outbound", `{"outbounds": [{"protocol": "socks", "settings": {"accounts": ` + ref + `}}]}`, `outbounds[0].settings.accounts: "$accounts" goes in an http or socks inbound's settings.accounts`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "c.json"), tc.config, 0o600)
+			if _, err := resolveDir(dir); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v\nwant %q", err, tc.want)
+			}
+		})
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "c.json"), `{"inbounds": [{"protocol": "http", "settings": {"accounts": `+ref+`}}, {"protocol": "socks", "settings": {"auth": "password", "accounts": `+ref+`}}]}`, 0o600)
+	if _, err := resolveDir(dir); err != nil {
+		t.Fatal(err)
+	}
+}

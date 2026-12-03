@@ -132,6 +132,9 @@ file, the JSON path and the referenced path, never a value.
 - A client list with a line it refuses (see below).
 - A proxy file that is not one `[user:pass@]host:port` (see below).
 - An accounts file with a line it refuses, or no account (see below).
+- An `$accounts` anywhere but an `http` or `socks` inbound's
+  `settings.accounts`, or in a `socks` inbound without `"auth": "password"`,
+  where Xray would ignore the list and serve anyone.
 - Any file in `XRAY_SOURCE_DIR` that is not a `.json` file, such as `.yaml`,
   `.toml` or `.jsonc`. Xray's `-confdir` would read those too, and nothing
   would have resolved them.
@@ -392,10 +395,10 @@ both.
 - The password is 20 to 255 visible ASCII characters, `!` to `~`, other than
   `:`. The user ends at the first colon, as HTTP Basic splits it, and 255
   bytes is the most a SOCKS5 login carries (RFC 1929).
-- **Set `"auth": "password"` on a socks inbound.** Without it Xray asks for
-  no login, whatever `accounts` holds. With it, Xray refuses SOCKS4, which
-  has no password, and takes HTTP proxy requests on the same port with the
-  same accounts.
+- **A socks inbound needs `"auth": "password"`,** and the entrypoint refuses
+  one without it: Xray would ask for no login, whatever `accounts` holds.
+  With it, Xray refuses SOCKS4, which has no password, and takes HTTP proxy
+  requests on the same port with the same accounts.
 - The summary counts the accounts. Users and passwords are redacted from
   `xray run -test` output like every other resolved value.
 

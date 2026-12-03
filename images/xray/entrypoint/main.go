@@ -253,6 +253,9 @@ func resolveDir(dir string) ([]*envconf.Config, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := accountsCheck(c); err != nil {
+			return nil, err
+		}
 		configs = append(configs, c)
 	}
 	if len(configs) == 0 {
