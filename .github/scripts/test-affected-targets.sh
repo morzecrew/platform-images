@@ -20,6 +20,7 @@ fail() {
 mkdir -p images/a images/b images/c images/d shared .github/workflows
 for t in a b c d; do echo "FROM scratch" > "images/${t}/Dockerfile"; done
 echo x > shared/helper.sh
+echo x > images/a/helper.conf
 echo x > .github/workflows/bake.yaml
 cat > docker-bake.hcl <<'HCL'
 variable "B_VERSION" {
@@ -75,6 +76,8 @@ case_ "shared reaches only its readers" '["a"]' 'echo y >> shared/helper.sh' --b
 case_ "a target: context follows its base" '["b", "c"]' 'echo y >> images/b/Dockerfile' --base "${BASE}"
 case_ "a leg's extra build follows it" '["b", "c", "d"]' 'echo y >> images/b/Dockerfile' --base "${BASE}" --with d=b
 case_ "a version moved in the bake file" '["b", "c"]' 'sed -i.bak "s/1.0/1.1/" docker-bake.hcl && rm docker-bake.hcl.bak' --base "${BASE}"
+case_ "a file moved between contexts" '["a", "d"]' 'git mv images/a/helper.conf images/d/helper.conf' --base "${BASE}"
+case_ "a path git would quote" '["a"]' 'echo y > images/a/café.conf' --base "${BASE}"
 case_ "a README alone" '[]' 'echo y > images/a/README.md' --base "${BASE}"
 case_ "an AGENTS.md projection alone" '[]' 'echo y > images/a/AGENTS.md && echo y > shared/AGENTS.md' --base "${BASE}"
 case_ "a file no target reads" '[]' 'echo y > notes.txt' --base "${BASE}"

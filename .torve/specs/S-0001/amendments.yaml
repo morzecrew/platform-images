@@ -991,7 +991,7 @@ amendments:
       comes to no account is refused rather than opening the proxy, and a refusal
       names the line, never a user or a password.
   - id: A-28
-    at: '2026-12-04T13:17:22Z'
+    at: '2026-12-04T13:33:53Z'
     title: >-
       CI builds and publishes only the targets a change affects
     changes:
@@ -1012,27 +1012,54 @@ amendments:
           and their own file, and leave out READMEs. Within a run, only the targets
           the change affects get legs: those whose `bake --print` definition differs
           from the base commit's, or whose context, local named context or Dockerfile
-          holds a changed file other than a README.md or AGENTS.md, plus any target
-          that builds on one of them; a pull request compares with its merge commit's
-          first parent and a push with its `before` commit. A change to either workflow
-          or the planner, a schedule, a dispatch or a base that cannot be compared
-          affects every target. xray's Mac job runs only when the plan lists xray.
-          The required check "Bake Images (build only)" is an `if: always()` aggregate
-          that passes a skipped matrix only when the plan listed no target, and a
-          skipped Mac job only when it did not list xray. Actions are pinned by full
-          SHA with a version comment, every checkout sets `persist-credentials: false`,
-          and values reach `run:` through `env:`.
+          holds a changed file other than a README.md or AGENTS.md, a moved file counting
+          for both ends, plus any target that builds on one of them; a pull request
+          compares with its merge commit's first parent, and a push with the commit
+          the last successful publish run built, so the changes of a failed or superseded
+          run are taken by the next. A change to either workflow or the planner, a
+          schedule, a dispatch or a base that cannot be compared affects every target.
+          xray's Mac job runs only when the plan lists xray. The required check "Bake
+          Images (build only)" is an `if: always()` aggregate that passes a skipped
+          matrix only when the plan listed no target, and a skipped Mac job only when
+          it did not list xray. Actions are pinned by full SHA with a version comment,
+          every checkout sets `persist-credentials: false`, and values reach `run:`
+          through `env:`.
       - subject: D-10
         field: fingerprint
-        after: fd127edb47bde70b/77a4ca58f7e35e60
+        after: 1ac22c309dc5fe2e/77a4ca58f7e35e60
     md: >-
       Every pull request and every merge built, smoked and published all nineteen
       targets on both platforms, about forty legs, whatever it changed, and each publish
-      moved every image's digest, so consumers pinning digests got an update for
-      images whose inputs had not changed. A planner now compares the change with
-      its base and gives legs only to the targets it affects; the weekly rebuild and
-      a dispatch still build everything, which also catches a target a failed publish
-      left behind.
+      moved every image's digest, so consumers pinning digests got an update for images
+      whose inputs had not changed. A planner now compares the change with its base
+      and gives legs only to the targets it affects. A push's base is the last successful
+      publish rather than its own `before`, because ghcr-mutations replaces a pending
+      run when another push queues, and a failed run published nothing; the weekly
+      rebuild and a dispatch still build everything.
+  - id: A-29
+    at: '2026-12-04T13:34:01Z'
+    title: xray also publishes a darwin/arm64 manifest
+    changes:
+      - subject: D-9
+        field: text
+        before: >-
+          Every target is built, smoked and published for linux/amd64 and linux/arm64,
+          each on a native runner and never under QEMU; `just publish` forces both.
+        after: >-
+          Every target is built, smoked and published for linux/amd64 and linux/arm64,
+          each on a native runner and never under QEMU; `just publish` forces both.
+          xray also publishes a darwin/arm64 manifest, cross-compiled in its arm64
+          leg, smoke-tested from its pushed digest on a macOS runner and only then
+          promoted with the other two; `just publish` adds it. Docker on a Mac still
+          pulls linux/arm64 from the same index.
+      - subject: D-9
+        field: fingerprint
+        after: 2160c68b53bb0b7a/a1c9ef6b305c77b2
+    md: >-
+      morzecrew/platform-images#219 added a darwin/arm64 manifest to xray's index,
+      for a native runtime on a Mac to unpack, and D-9 still said every target is
+      linux/amd64 and linux/arm64 alone. The row now names the third platform, where
+      it is built and how it is smoke-tested before promote.
 editorial:
   - subject: D-5
     field: text

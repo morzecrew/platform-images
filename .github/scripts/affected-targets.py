@@ -110,8 +110,11 @@ def main():
                                        capture_output=True).returncode != 0:
         return done(everything, "no base to compare with")
 
-    changed = [f for f in run("git", "diff", "--name-only", args.base, "HEAD").splitlines()
-               if os.path.basename(f) not in DOCS]
+    # --no-renames: a file moved between contexts is a change to both, and a
+    # rename record names only its destination. -z: a path git would quote,
+    # such as a non-ASCII one, reaches the prefix match as itself.
+    changed = [f for f in run("git", "diff", "--name-only", "--no-renames", "-z", args.base, "HEAD").split("\0")
+               if f and os.path.basename(f) not in DOCS]
     if EVERYTHING & set(changed):
         return done(everything, "changed " + ", ".join(sorted(EVERYTHING & set(changed))))
 

@@ -39,7 +39,7 @@ Publishing is CI's. `just publish` refuses unless `I_KNOW_THIS_IS_UNGATED=1`, an
 
 ### S-0001/D-9 — `ASSUMED` (Standing decisions)
 
-Every target is built, smoked and published for linux/amd64 and linux/arm64, each on a native runner and never under QEMU; `just publish` forces both.
+Every target is built, smoked and published for linux/amd64 and linux/arm64, each on a native runner and never under QEMU; `just publish` forces both. xray also publishes a darwin/arm64 manifest, cross-compiled in its arm64 leg, smoke-tested from its pushed digest on a macOS runner and only then promoted with the other two; `just publish` adds it. Docker on a Mac still pulls linux/arm64 from the same index.
 
 - Paths: `.github/workflows/publish.yaml` `.github/workflows/bake.yaml` `justfile`
 - Consequence: an arm64 host pulls a tested image, and promotion refuses a single-platform index

@@ -67,11 +67,18 @@ jobs:
   #
   # Only the targets the push affects are built and published (S-0001/D-10),
   # so a merge that changes one image moves one image's digest, not every
-  # image's. The schedule and a dispatch rebuild everything, which also picks
-  # up a target a failed run left behind.
+  # image's. A push compares with the commit the last successful run of this
+  # workflow built, not with its own `before`: a run that failed, or a pending
+  # run a later push replaced in the ghcr-mutations queue, published nothing,
+  # so its changes are still ahead of that commit and this run takes them. The
+  # schedule and a dispatch rebuild everything.
   plan:
     runs-on: ubuntu-24.04
     name: Plan
+    # actions: read, to find the last successful run.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
 
@@ -80,14 +87,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          # The push's `before` commit, whatever the push held, to compare with.
+          # The last successful run's commit, however far back, to compare with.
           fetch-depth: 0
 
       - name: List the targets, each with its smoke test
         id: targets
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           plan="$(docker buildx bake --print)"
@@ -101,8 +108,15 @@ jobs:
               exit 1
             }
           done
+          # Runs are serialised by ghcr-mutations, so none is running now. With
+          # no successful run to find, or no answer, the base stays empty and
+          # every target is built.
           base=""
-          if [ "${EVENT}" = push ]; then base="${BEFORE}"; fi
+          if [ "${EVENT}" = push ]; then
+            base="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow publish.yaml --branch main \
+              --status success --limit 1 --json headSha --jq '.[0].headSha // ""')" || base=""
+          fi
+          echo "base: ${base:-none}"
           affected="$(python3 .github/scripts/affected-targets.py --base "${base}")"
           echo "targets: ${affected}"
           printf 'targets=%s\n' "${affected}" >>"${GITHUB_OUTPUT}"
