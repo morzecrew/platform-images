@@ -129,6 +129,50 @@ both `POSTGRES_PASSWORD` and `POSTGRES_PASSWORD_FILE` is refused at startup
 rather than letting the file win. The names are upstream's, so upstream's rule
 stands (S-0001/D-16).
 
+### TLS and hybrid key exchange
+
+TLS is off until a deployment turns it on. The baked config already sets the
+groups TLS 1.3 will offer (S-0006/D-2):
+
+```ini
+ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768/X25519:prime256v1'
+```
+
+Postgres's own default is `X25519:prime256v1`, which refuses a client offering
+only hybrid groups. The `/` splits the list into two OpenSSL tuples:
+
+- A client that lists any hybrid group gets one. It takes one round trip if the
+  client sent that group's key share, which OpenSSL, Go and the JDK do by
+  default, and two otherwise, because the server asks again with a
+  HelloRetryRequest.
+- A client that lists no hybrid group gets X25519 or P-256, with no retry.
+
+Without the `/`, a client that lists X25519MLKEM768 but sends only an X25519
+share is given X25519.
+
+`ssl`, `ssl_cert_file`, `ssl_key_file` and `ssl_groups` are not in the
+allowlist. Turn TLS on with a mounted fragment in `/etc/postgresql/conf.d/`.
+That fragment, a `-c` flag or `ALTER SYSTEM` overrides the baked
+`ssl_groups`, and a deployment that already sets its own keeps it. To require
+hybrid, name only the hybrid groups:
+
+```ini
+ssl = on
+ssl_cert_file = '/run/secrets/server.crt'
+ssl_key_file = '/run/secrets/server.key'
+ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768'
+```
+
+That list refuses every client that offers only classical groups, so set it
+only once every client is known to offer hybrid. libpq, pgJDBC on JDK 25 and
+Python 3.15 on OpenSSL 3.5 do so with their defaults.
+
+Hybrid key exchange protects the session keys against a later quantum attack
+on recorded traffic. The certificate is still classical, so the server's
+identity is not protected that way. The smoke test negotiates
+X25519MLKEM768 with a hybrid-only client and with a client that shares only
+X25519 first, and connects a classical-only client.
+
 ### The startup summary
 
 Before the server starts, the entrypoint prints every setting any layer assigns,
