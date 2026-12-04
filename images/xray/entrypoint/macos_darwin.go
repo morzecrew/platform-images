@@ -1,0 +1,196 @@
+package main
+
+// On a Mac the darwin manifest's files run as a native service, as root,
+// unpacked wherever the service keeps them rather than at / (README.md, "On
+// a Mac"). Xray is found beside this binary and its geodata in
+// ../share/xray, as the image lays them out. XRAY_TUN_SYSTEM_DNS points the
+// system resolver at the tun inbound's gateway for as long as Xray runs,
+// which Xray's own autoSystemDnsToGateway does only on Linux and FreeBSD.
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/morzecrew/platform-images/shared/go/envconf"
+)
+
+// The image's own geodata, which Xray looks for at /usr/local/share/xray
+// and beside itself, and so would not find here.
+var ownGeo string
+
+func init() {
+	if exe, err := os.Executable(); err == nil {
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = r
+		}
+		img.Bin = filepath.Join(filepath.Dir(exe), "xray")
+		ownGeo = filepath.Join(filepath.Dir(exe), "..", "share", "xray")
+	}
+	img.Settings = append(img.Settings, envconf.Setting{Name: "XRAY_TUN_SYSTEM_DNS"})
+}
+
+// ownGeodata points Xray at the image's geodata when nothing else does.
+func ownGeodata() error {
+	if len(geo) > 0 || os.Getenv("XRAY_LOCATION_ASSET") != "" {
+		return nil
+	}
+	return os.Setenv("XRAY_LOCATION_ASSET", ownGeo)
+}
+
+// linkOwnGeodata links the image's copy of each file dir lacks into dir, as
+// Xray takes it from /usr/local/share/xray in the image.
+func linkOwnGeodata(dir string) error {
+	for _, name := range []string{"geoip.dat", "geosite.dat"} {
+		own := filepath.Join(ownGeo, name)
+		if p := filepath.Join(dir, name); !exists(p) && exists(own) {
+			if err := os.Symlink(own, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// systemDNS makes the tun inbound's gateway the system resolver, for as long
+// as Xray runs: a temporary key, which configd removes when the scutil
+// session that added it ends, and that session's stdin is held open by Xray
+// alone, so it ends when Xray does, however it ends.
+func systemDNS(configs []*envconf.Config) error {
+	v := img.Get("XRAY_TUN_SYSTEM_DNS")
+	if v == "" {
+		return nil
+	}
+	if on, err := strconv.ParseBool(v); err != nil {
+		return fmt.Errorf("XRAY_TUN_SYSTEM_DNS is %q, not 1 or 0", v)
+	} else if !on {
+		return nil
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("XRAY_TUN_SYSTEM_DNS needs root, as the tun inbound does")
+	}
+	gw, err := tunResolver(configs)
+	if err != nil {
+		return err
+	}
+	id := make([]byte, 16)
+	_, _ = rand.Read(id)
+	key := fmt.Sprintf("State:/Network/Service/%X-%X-%X-%X-%X/DNS", id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command("/usr/sbin/scutil")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = r, os.Stderr, os.Stderr
+	err = cmd.Start()
+	r.Close()
+	if err != nil {
+		w.Close()
+		return fmt.Errorf("XRAY_TUN_SYSTEM_DNS: scutil: %v", err)
+	}
+	// A supplemental resolver matching every name, "", ordered before the
+	// default one: that alone makes it the first. No IPv4 entity, so nothing
+	// about the primary service or the default route changes.
+	fmt.Fprintf(w, "d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nadd %s temporary\n", gw, key)
+	if err := firstResolverIs(gw.String(), 5*time.Second); err != nil {
+		w.Close()
+		return fmt.Errorf("XRAY_TUN_SYSTEM_DNS: %v", err)
+	}
+	// The only copy of the write end that survives the exec of Xray, and
+	// that each Xray the entrypoint starts inherits.
+	if _, err := syscall.Dup(int(w.Fd())); err != nil {
+		w.Close()
+		return fmt.Errorf("XRAY_TUN_SYSTEM_DNS: %v", err)
+	}
+	w.Close()
+	fmt.Fprintf(os.Stderr, "xray-entrypoint: the system resolver is %s, the tun inbound's gateway, while Xray runs (%s)\n", gw, key)
+	return nil
+}
+
+// tunResolver is the address Xray answers DNS on through the tun inbound on
+// macOS: its gateway, the peer of the utun's point-to-point address, which
+// is the first IPv4 prefix in `gateway`, else 169.254.10.1.
+func tunResolver(configs []*envconf.Config) (netip.Addr, error) {
+	// The inbounds Xray runs: the first file's, then each later file's in
+	// place of the first with its tag, else after them (Config.Override).
+	var inbounds []map[string]any
+	tag := func(in map[string]any) string { t, _ := in["tag"].(string); return t }
+	for i, c := range configs {
+		doc, _ := c.Doc.(map[string]any)
+		list, _ := doc["inbounds"].([]any)
+		for _, x := range list {
+			in, _ := x.(map[string]any)
+			j := slices.IndexFunc(inbounds, func(e map[string]any) bool { return tag(e) == tag(in) })
+			if i > 0 && j >= 0 {
+				inbounds[j] = in
+			} else {
+				inbounds = append(inbounds, in)
+			}
+		}
+	}
+	var tuns []map[string]any
+	for _, in := range inbounds {
+		if p, _ := in["protocol"].(string); strings.EqualFold(p, "tun") {
+			settings, _ := in["settings"].(map[string]any)
+			tuns = append(tuns, settings)
+		}
+	}
+	if len(tuns) != 1 {
+		return netip.Addr{}, fmt.Errorf("XRAY_TUN_SYSTEM_DNS is set, and the config has %d tun inbounds, not one", len(tuns))
+	}
+	gateways, _ := tuns[0]["gateway"].([]any)
+	if len(gateways) == 0 {
+		return netip.MustParseAddr("169.254.10.1"), nil
+	}
+	for _, g := range gateways {
+		s, _ := g.(string)
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Addr{}, fmt.Errorf("the tun inbound's gateway %q is not a prefix", s)
+		}
+		if p.Addr().Is4() {
+			return p.Addr(), nil
+		}
+	}
+	return netip.Addr{}, errors.New("the tun inbound's gateway has no IPv4 prefix, which macOS needs")
+}
+
+// firstResolverIs waits for `scutil --dns` to list addr first.
+func firstResolverIs(addr string, wait time.Duration) error {
+	var first string
+	for end := time.Now().Add(wait); ; time.Sleep(200 * time.Millisecond) {
+		out, _ := exec.Command("/usr/sbin/scutil", "--dns").Output()
+		if first = firstResolver(string(out)); first == addr || time.Now().After(end) {
+			break
+		}
+	}
+	if first != addr {
+		return fmt.Errorf("the first resolver is %q after %v, not %s", first, wait, addr)
+	}
+	return nil
+}
+
+// firstResolver is resolver #1's first nameserver in `scutil --dns`.
+func firstResolver(out string) string {
+	_, block, ok := strings.Cut(out, "\nresolver #1\n")
+	if !ok {
+		return ""
+	}
+	block, _, _ = strings.Cut(block, "\n\n")
+	for _, line := range strings.Split(block, "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "nameserver[0]" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

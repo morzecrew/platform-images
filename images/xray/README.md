@@ -9,6 +9,8 @@ and flags and one patch ([Patches](#patches)). The geodata is upstream's,
 copied unchanged out of `ghcr.io/xtls/xray-core` pinned by digest; [`XRAY_GEOIP` and
 `XRAY_GEOSITE`](#geodata-from-a-url) fetch other geodata at run time. The image adds one static Go binary,
 `/usr/local/bin/xray-entrypoint`, which is the entrypoint. There is no shell.
+Beside the Linux images, the index holds the same files built for macOS, for a
+service that runs them natively ([On a Mac](#on-a-mac)).
 
 | | |
 |---|---|
@@ -1225,6 +1227,70 @@ if out=$(/opt/xray/xray-entrypoint fetch -proxy http://reality:10809 "$url"); th
 fi
 ```
 
+## On a Mac
+
+The index holds a `darwin/arm64` manifest beside `linux/amd64` and
+`linux/arm64`, for a service that runs Xray natively on macOS: a TUN in
+Docker Desktop's VM routes the VM, not the Mac. Docker on a Mac still pulls
+`linux/arm64` from the same index. The darwin manifest holds the image's
+files at the same paths and nothing else, for the service to unpack and run
+as root:
+
+| Path | |
+|---|---|
+| `/usr/local/bin/xray` | the same Xray, patches and flags, built for darwin/arm64 |
+| `/usr/local/bin/xray-entrypoint` | the entrypoint, built for darwin/arm64 |
+| `/usr/local/share/xray/` | upstream's `geoip.dat` and `geosite.dat`, as in the Linux image |
+
+It sets no user, environment or entrypoint: the service sets its own. Its
+provenance and SBOM are attached as for the Linux images.
+
+- **Unpacked anywhere.** The entrypoint runs the `xray` beside it, and Xray
+  reads its geodata from `../share/xray` beside that: the entrypoint sets
+  `XRAY_LOCATION_ASSET` there, or, with [`XRAY_GEOIP` or
+  `XRAY_GEOSITE`](#geodata-from-a-url), links the file neither pins from
+  there.
+- **The directories.** `/run` does not exist on macOS: set
+  `XRAY_RUNTIME_DIR`, such as `/var/run/xray`, and `XRAY_SOURCE_DIR`.
+- **The TUN** is Xray's own: a `utunN` name, `169.254.10.2` to its peer
+  `169.254.10.1` by default, `autoSystemRoutingTable` for the routes, and
+  `autoOutboundsInterface` keeping Xray's own connections off the TUN. It
+  needs root. Whenever Xray exits, macOS removes the utun and its routes.
+
+### The system resolver
+
+Xray's `autoSystemDnsToGateway` exists on Linux and FreeBSD only. On a Mac,
+`XRAY_TUN_SYSTEM_DNS=1` does the same: while Xray runs, the system resolver
+is the tun inbound's gateway, `169.254.10.1`, or the first IPv4 prefix in its
+`gateway`. That address is the utun's peer, so the queries enter the TUN,
+and a rule has to send them to a `dns` outbound, as on Linux:
+
+```json
+{"inboundTag": ["tun"], "port": 53, "outboundTag": "dns"}
+```
+
+Xray's own `dns` then needs servers given by address. With none, or with
+`localhost`, Xray would ask the system resolver, which is now Xray.
+
+Before it starts Xray, the entrypoint starts `scutil` and writes a temporary
+entry through its stdin: `State:/Network/Service/<random id>/DNS`, with
+`ServerAddresses` and `SupplementalMatchDomains` holding the empty domain,
+which matches every name. configd orders that resolver before the network's,
+and `scutil --dns` lists it first. No IPv4 entry goes with it, so the primary
+service and the default route stay as they are. configd removes a temporary
+entry when the session that added it ends, and the one open end of `scutil`'s
+stdin is passed to Xray across the exec: the session ends when Xray exits,
+by a `kill -9` too, and the network's resolver is back.
+
+- **Refused at start (78)** when not root, when the config has no tun
+  inbound or more than one, or when the entry is not the first resolver
+  within 5 seconds, such as behind another resolver that matches every name.
+- **A variable, not the config,** because the same config serves the Linux
+  image, where `autoSystemDnsToGateway` makes Xray refuse to start in a
+  container without systemd-resolved, and whether the Mac's resolver
+  changes is the service's call. On Linux it is an unknown name, with a
+  warning.
+
 ## Environment
 
 | Variable | Default | |
@@ -1245,6 +1311,7 @@ fi
 | `XRAY_GATEWAY_INTERVAL` | `1m` | How often a [gateway's agent](#the-agent) fetches its groups' lists. A Go duration, 1s or more. |
 | `XRAY_GATEWAY_STATUS` | `/run/gateway/status.json` | Where the agent writes its status, in a directory 65532 can write: the image's, or a tmpfs on it. |
 | `XRAY_GEODATA_DIR` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where fetched geodata is kept, such as `/var/lib/xray/geodata` with a volume on `/var/lib/xray`. Needed by `XRAY_GEOIP` and `XRAY_GEOSITE`. |
+| `XRAY_TUN_SYSTEM_DNS` | unset | macOS only: `1` makes the tun inbound's gateway the [system resolver](#the-system-resolver) while Xray runs. |
 
 A value set to the empty string takes the default. A bad URL, timeout or
 expression refuses at start (78), so it is found at deployment rather than as
@@ -1349,7 +1416,9 @@ and tzdata current.
 
 - `Dockerfile`: the upstream release pinned by digest, xray built from its
   tag's source with `patches/` in place of the release's own, the entrypoint
-  build (its tests run there), and the distroless runtime.
+  build (its tests run there), and the distroless runtime, or for darwin a
+  stage from scratch with the same files. The build stages run on the
+  builder and cross-compile.
 - `patches/`: see [Patches](#patches).
 - `entrypoint/`: `xray-entrypoint`, standard library only, and its tests,
   which cover every seed, client list, proxy and accounts refusal above, and each way
@@ -1380,6 +1449,14 @@ and tzdata current.
   getting through to a `$selfSigned` certificate and `$hysteriaUsers`'s
   object form, while the device's UUID as its password, or the pin of the
   seed's certificate for another name, does not; then `smoke-gateway.sh`.
+- `entrypoint/macos_darwin.go`: what the entrypoint does on a Mac, [On a
+  Mac](#on-a-mac); `macos_other.go` holds its no-ops elsewhere.
+- `smoke-darwin.sh`: the darwin manifest, unpacked, as root on a disposable
+  Mac, which CI's is. Xray's TUN up with its address and routes,
+  `generate_204` answering 204 through it, `XRAY_TUN_SYSTEM_DNS`'s entry the
+  first resolver and a lookup through it reaching the `dns` outbound, then a
+  `kill -9` of Xray, after which the utun, its routes and the entry are gone
+  and the network's resolver answers again.
 - `smoke-gateway.sh`: a gateway end to end, on loopback, with no image but
   this one: a relay in front of two stand-in server groups, each an Xray of
   this image letting the relay in by its derived id, with its own exit and,
