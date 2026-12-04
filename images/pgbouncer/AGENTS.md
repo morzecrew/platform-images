@@ -37,4 +37,11 @@
 - Paths: `images/pgbouncer/README.md`
 - Consequence: a consumer learns it can give the password file to its application's user
 
+### S-0006/D-9 — `ASSUMED` (the images offer hybrid ML-KEM TLS, and CI checks it) — implementation: none
+
+`images/pgbouncer/smoke.sh` turns on client-leg TLS through the image's `client_tls_*` settings with a throwaway certificate. It asserts from the postgres sidecar, with `openssl s_client -starttls postgres`, that a client offering only X25519MLKEM768 negotiates it. `images/pgbouncer/README.md` states that both legs negotiate hybrid by default and that it cannot be required: `client_tls_ecdhcurve = X25519MLKEM768` stops pgbouncer 1.26.1 at startup.
+
+- Paths: `images/pgbouncer/smoke.sh` `images/pgbouncer/README.md`
+- Consequence: a pooler that stops offering hybrid fails the smoke test, and a deployment that needs hybrid-only must enforce it at the peers, not at pgbouncer
+
 <!-- /torve:managed -->

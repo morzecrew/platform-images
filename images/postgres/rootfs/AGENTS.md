@@ -16,4 +16,11 @@ A curated and a passthrough setting for one key, or two spellings of one name, a
 - Paths: `images/postgres/Dockerfile` `images/postgres/rootfs/*extensions*` `images/postgres/test-extensions.sh` `docker-bake.hcl`
 - Consequence: an image's extensions are what its label says, and adding one is a manifest line and a target
 
+### S-0006/D-2 — `ASSUMED` (the images offer hybrid ML-KEM TLS, and CI checks it) — implementation: none
+
+`images/postgres/rootfs/postgresql.conf` sets `ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'`, which is inert until a deployment turns `ssl` on. The key stays out of `allowlist.conf`. `images/postgres/README.md` documents it and shows a hybrid-only list.
+
+- Paths: `images/postgres/rootfs/postgresql.conf` `images/postgres/README.md`
+- Consequence: postgres, postgres-pgvector and postgres-cron negotiate hybrid with any client that offers it, and a deployment's own `ssl_groups` still overrides the baked one
+
 <!-- /torve:managed -->

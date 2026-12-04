@@ -1,0 +1,184 @@
+# yaml-language-server: $schema=../../schemas/decisions.json
+decisions:
+  - id: D-1
+    grade: ASSUMED
+    text: >-
+      An image offers hybrid key exchange and never requires it: where its TLS stack
+      supports X25519MLKEM768, its default offers it and still accepts a client that
+      offers only classical groups. Requiring hybrid is the deployment's setting.
+      `README.md` describes each image as supported, offered, negotiated or required,
+      or unknown when untested, and never as quantum-safe. It says that hybrid key
+      exchange with a classical certificate is not PQ authentication.
+    paths: [README.md]
+    consequence: >-
+      a classical-only client keeps connecting to every image after this document,
+      and a deployment that wants hybrid-only must write its own group list
+    rationale: >-
+      A hybrid-only default breaks every client that is not ready, and only the deployment
+      knows when its clients are. A label that says "PQ" invites the reading that
+      authentication and every protocol leg are covered too, and they are not.
+  - id: D-2
+    grade: ASSUMED
+    text: >-
+      `images/postgres/rootfs/postgresql.conf` sets `ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'`,
+      which is inert until a deployment turns `ssl` on. The key stays out of `allowlist.conf`.
+      `images/postgres/README.md` documents it and shows a hybrid-only list.
+    paths: [images/postgres/rootfs/postgresql.conf, images/postgres/README.md]
+    consequence: >-
+      postgres, postgres-pgvector and postgres-cron negotiate hybrid with any client
+      that offers it, and a deployment's own `ssl_groups` still overrides the baked
+      one
+    rationale: >-
+      Postgres 18's own default, `X25519:prime256v1`, refuses a hybrid-only client
+      even though the image links OpenSSL 3.5.9. Measured with the list above, every
+      hybrid group was negotiated when offered, and X25519-only and P-256-only clients
+      still connected.
+    cites: [D-1]
+  - id: D-3
+    grade: ASSUMED
+    text: >-
+      `images/postgres/smoke.sh` turns TLS on in a container of its own with a throwaway
+      self-signed certificate, made with the image's own `openssl`. Then, with `openssl
+      s_client -starttls postgres -tls1_3` run in that container, it asserts that a
+      client offering only X25519MLKEM768 negotiates it, and that a client offering
+      only X25519 completes a handshake.
+    paths: [images/postgres/smoke.sh]
+    consequence: >-
+      a base image or config change that stops postgres offering hybrid, or stops it
+      accepting a classical client, fails the smoke test
+    rationale: >-
+      A config value proves nothing about negotiation. The handshake is the evidence,
+      and the image already carries an OpenSSL 3.5 CLI to make it.
+    cites: [D-2, S-0001/D-11]
+  - id: D-4
+    grade: ASSUMED
+    text: >-
+      `images/acme-dns/Dockerfile`'s build stage runs `go mod edit -godebug=tlsmlkem=1
+      -godebug=tlssecpmlkem=1 -godebug=tlssha1=0` before `go build`. The build fails
+      if `go version -m` shows `tlsmlkem=0`, `tlssecpmlkem=0` or `tlssha1=1` in the
+      binary's `DefaultGODEBUG`.
+      `images/acme-dns/README.md` names the edit and why it is there.
+    paths: [images/acme-dns/Dockerfile, images/acme-dns/README.md]
+    consequence: >-
+      acme-dns's HTTPS API and ACME client offer the three hybrid groups Go 1.27 offers
+      by default, and an upstream `go.mod` that defeats the edit fails the build instead
+      of shipping. It also refuses SHA-1 signatures in TLS 1.2 handshakes, as Go has done by default since 1.25
+    rationale: >-
+      Upstream's old `go` line keeps Go's pre-1.24 TLS defaults for its main module,
+      so a Go 1.27.4 build shipped with hybrid off. A `godebug` block in go.mod is
+      written into the binary's build info, where an operator's own `GODEBUG` cannot
+      silently drop it. Measured: with the block, a `go 1.22` module built with Go
+      1.27.4 carries `tlsmlkem=1,tlssecpmlkem=1`. SHA-1 went in the same edit (Q-2):
+      no ACME server or client acme-dns talks to needs it (RFC 9155).
+    cites: [D-1]
+  - id: D-5
+    grade: ASSUMED
+    text: >-
+      `.github/scripts/crypto-census.py` is Python standard library only, and runs
+      nothing it reads. It reads an exported image rootfs and writes one `morze.crypto-capability.v1`
+      JSON document. For each Go binary it records the Go version, the main module,
+      the `tls*` and `x509*` keys of `DefaultGODEBUG`, and `hybrid_kex_default` (`on`,
+      `off` or `unknown`). For each ELF it records the OpenSSL or LibreSSL version
+      banner it carries, and whether it links libssl or libcrypto. It also records
+      the Rust TLS crates named in each binary and the JDK `release` file. It states
+      facts, never a verdict about quantum safety.
+    paths: [.github/scripts/crypto-census.py, .github/scripts/test-crypto-census.sh]
+    consequence: >-
+      a reader of the report learns what each binary carries on each architecture,
+      and must not read a banner as proof of linkage, or either as proof of negotiation
+    rationale: >-
+      The proposal asks for a measured inventory, keyed to what was built, before
+      any policy. A reader that needs no toolchain runs on both runner images unchanged.
+      Parsing Go's inline build info is about twenty lines.
+    check: bash .github/scripts/test-crypto-census.sh
+    cites: [D-1]
+  - id: D-6
+    grade: ASSUMED
+    text: >-
+      The census exits non-zero when a Go binary's `hybrid_kex_default` is `off` and
+      `.github/scripts/crypto-exceptions.json` does not name its target and path. Each
+      exception gives target, path, reason and a review date, and one past its date
+      is a violation too. It is seeded with mihomo's `/usr/local/bin/mihomo` (upstream's
+      build; the image's `GODEBUG` turns hybrid on, S-0006/D-10) and `/usr/local/bin/gosu` in postgres, postgres-pgvector and postgres-cron
+      (it opens no TLS connection).
+    paths: [.github/scripts/crypto-exceptions.json, .github/scripts/crypto-census.py]
+    consequence: >-
+      a toolchain or upstream bump that turns hybrid off in a Go binary fails its bake
+      leg, and an accepted gap is written down with an owner's reason and a date
+    rationale: >-
+      acme-dns shipped with hybrid off for as long as it has been built, and nothing
+      noticed. An exception list without dates becomes a place gaps go to stay.
+    check: bash .github/scripts/test-crypto-census.sh
+    cites: [D-5]
+  - id: D-7
+    grade: ASSUMED
+    text: >-
+      In `.github/workflows/bake.yaml`, every target leg on both runners runs the census
+      after the Podman load and before the smoke test. It runs on the target's first
+      tag, exported with `podman create` and `podman export`, and uploads the report
+      as `crypto-capabilities-<target>-<runner>` with an action pinned by SHA. The
+      plan job runs `test-crypto-census.sh` beside the other script tests. `publish.yaml`
+      is unchanged.
+    paths: [.github/workflows/bake.yaml]
+    consequence: >-
+      each pull request leaves a report per built target and architecture, bound to
+      the image the smoke test ran, and not yet to a pushed digest
+    rationale: >-
+      The image the smoke test runs is the one to describe (S-0001/D-9: each architecture
+      on its own native runner). Binding to the promoted digest belongs with S-0005's
+      attestation, once there is trust to sign it with.
+    cites: [D-5, D-6, S-0001/D-9, S-0005]
+  - id: D-8
+    grade: ASSUMED
+    text: >-
+      `images/caddy/smoke.sh` runs caddy with a throwaway certificate and a minimal
+      HTTPS site. It asserts that a client offering only X25519MLKEM768 negotiates
+      it, using `openssl s_client` from the `postgres:18` image pgbouncer's smoke test
+      already pulls, sharing caddy's network namespace. `images/caddy/README.md` states
+      that Caddy 2.11.9 offers X25519MLKEM768 and refuses SecP256r1MLKEM768 and SecP384r1MLKEM1024.
+    paths: [images/caddy/smoke.sh, images/caddy/README.md]
+    consequence: >-
+      a Caddy release that drops hybrid from its curve list fails the smoke test,
+      and a reader knows the high-assurance P-384 hybrid is not available at the edge
+    rationale: >-
+      Caddy sets its own curve list, so a Go version alone does not show what it offers.
+      The image has no OpenSSL CLI, and a probe image the suite already pulls adds
+      no new dependency.
+    cites: [D-1, S-0001/D-11]
+  - id: D-9
+    grade: ASSUMED
+    text: >-
+      `images/pgbouncer/smoke.sh` turns on client-leg TLS through the image's `client_tls_*`
+      settings with a throwaway certificate. It asserts from the postgres sidecar, with
+      `openssl s_client -starttls postgres`, that a client offering only X25519MLKEM768
+      negotiates it. `images/pgbouncer/README.md` states that both legs negotiate hybrid
+      by default and that it cannot be required: `client_tls_ecdhcurve = X25519MLKEM768`
+      stops pgbouncer 1.26.1 at startup.
+    paths: [images/pgbouncer/smoke.sh, images/pgbouncer/README.md]
+    consequence: >-
+      a pooler that stops offering hybrid fails the smoke test, and a deployment that
+      needs hybrid-only must enforce it at the peers, not at pgbouncer
+    rationale: >-
+      Measured: hybrid was negotiated with the defaults on both legs, and naming the
+      group is a fatal configuration error. A configuration that cannot be expressed
+      must be documented, or it gets assumed.
+    cites: [D-1, S-0001/D-11]
+  - id: D-10
+    grade: ASSUMED
+    text: >-
+      `images/mihomo/Dockerfile`'s runtime `ENV GODEBUG` is `multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1`,
+      and leaves the legacy TLS keys upstream's binary turns on as they are. `images/mihomo/smoke.sh`
+      asserts the image's `Config.Env` carries all three keys. `images/mihomo/README.md`
+      says the setting reaches mihomo's standard-library TLS, not its proxy protocols,
+      and that an operator's own `GODEBUG` must keep the three keys.
+    paths: [images/mihomo/Dockerfile, images/mihomo/smoke.sh, images/mihomo/README.md]
+    consequence: >-
+      mihomo's HTTPS fetches and DoH offer hybrid groups without rebuilding upstream's
+      binary, and an operator `GODEBUG` that drops the keys silently turns it back
+      off
+    rationale: >-
+      The binary is upstream's, so the environment is the only place this repository
+      can change its defaults. The owner settled Q-1 that way, without raising it upstream.
+    cites: [D-1, D-6]
+invariants: []
+retired: []

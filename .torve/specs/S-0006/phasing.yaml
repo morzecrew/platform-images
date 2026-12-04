@@ -1,0 +1,148 @@
+# yaml-language-server: $schema=../../schemas/phasing.json
+phasing:
+  - phase: 1
+    title: postgres offers hybrid groups
+    intent: >-
+      In `images/postgres/rootfs/postgresql.conf`, set `ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'`
+      beside the other baked defaults, with a comment citing S-0006/D-2, and leave
+      `allowlist.conf` alone. In `images/postgres/smoke.sh`, add a section in a container
+      of its own, as the other sections do. Write a throwaway P-256 self-signed key
+      and certificate into the data directory with the image's `openssl`, owned by
+      `postgres` with mode 0600. Set `ssl_cert_file`, `ssl_key_file` and `ssl = on`
+      with `ALTER SYSTEM` and `SELECT pg_reload_conf()`. Assert `SHOW ssl_groups` equals
+      the baked value. Run `openssl s_client -connect 127.0.0.1:5432 -starttls postgres
+      -tls1_3 -groups X25519MLKEM768` in the container: its output must contain `Negotiated
+      TLS1.3 group: X25519MLKEM768`. Run it again with `-groups X25519`: its output
+      must contain `New, TLSv1.3, Cipher is`. Print `FAIL:` lines naming `ssl_groups`
+      on failure, then remove the container. Add a TLS section to `images/postgres/README.md`:
+      the baked `ssl_groups`, that it is inert until `ssl = on`, that a deployment's
+      fragment overrides it, and a hybrid-only example list with the warning that
+      it refuses classical clients. Settles D-2 and D-3.
+    scope: [images/postgres/**]
+    acceptance:
+      - shellcheck -S error images/postgres/smoke.sh
+      - >-
+        grep -qE "^ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'"
+        images/postgres/rootfs/postgresql.conf
+      - >-
+        sh -c '! grep -nE "^ssl_groups" images/postgres/rootfs/allowlist.conf'
+      - grep -q 'X25519MLKEM768' images/postgres/smoke.sh
+      - grep -q 'ssl_groups' images/postgres/README.md
+    character: routine
+  - phase: 2
+    title: acme-dns builds with hybrid key exchange on
+    intent: >-
+      In `images/acme-dns/Dockerfile`'s build stage, after the patch step and before
+      `go build`, run `go mod edit -godebug=tlsmlkem=1 -godebug=tlssecpmlkem=1 -godebug=tlssha1=0`,
+      with a comment citing S-0006/D-4. After `go build`, fail the build if `go version
+      -m /out/acme-dns` shows `tlsmlkem=0`, `tlssecpmlkem=0` or `tlssha1=1` in `DefaultGODEBUG`.
+      Keep `go test ./pkg/api/` running before the build. Leave the runtime stage's
+      `ENV GODEBUG=multipathtcp=0` as it is. In `images/acme-dns/README.md`, beside
+      the patches it names, say that upstream's `go.mod` turns hybrid key exchange
+      off and allows SHA-1 handshake signatures, and that the build reverses both
+      and refuses a binary where either stays. Settles D-4.
+    scope: [images/acme-dns/**]
+    acceptance:
+      - hadolint -t error images/acme-dns/Dockerfile
+      - >-
+        grep -q 'go mod edit -godebug=tlsmlkem=1 -godebug=tlssecpmlkem=1 -godebug=tlssha1=0' images/acme-dns/Dockerfile
+      - grep -q 'go version -m' images/acme-dns/Dockerfile
+      - grep -q 'tlsmlkem' images/acme-dns/README.md
+    character: routine
+  - phase: 3
+    title: a crypto census in every bake leg
+    intent: >-
+      Add `.github/scripts/crypto-census.py ROOTFS --target T --platform P --out FILE
+      [--exceptions FILE]`, Python standard library only, as the `census` design entry
+      and D-5 describe. It parses Go build info itself, from the inline `\xff Go buildinf:`
+      format. It writes the `morze.crypto-capability.v1` JSON and exits 1 on a D-6
+      violation. Add `.github/scripts/crypto-exceptions.json`, holding the entries
+      D-6 seeds, each with `target`, `path`, `reason` and `review_by` (ISO date). Add
+      `.github/scripts/test-crypto-census.sh` in the style of `test-affected-targets.sh`.
+      It builds a fixture rootfs and asserts the report fields and exit codes for every
+      case the `tests` section lists, citing S-0006/D-5 and S-0006/D-6. In `.github/workflows/bake.yaml`,
+      add `bash .github/scripts/test-crypto-census.sh` to the plan job beside the other
+      script tests. In the target job, after "Build and load into Podman" and before
+      "Smoke test", add a step that exports the first tag's filesystem with `podman
+      create` and `podman export` into `${RUNNER_TEMP}`, runs the census with `--exceptions`,
+      and always uploads the report as `crypto-capabilities-${TARGET}-${{ matrix.runner
+      }}` with `actions/upload-artifact`, pinned by SHA with its version in a comment.
+      Remove the container by name in its own call. Add the "Post-quantum key exchange"
+      section to `/README.md` as D-1 and the `docs` section describe. Settles D-1, D-5,
+      D-6 and D-7.
+    scope:
+      - .github/scripts/crypto-census.py
+      - .github/scripts/crypto-exceptions.json
+      - .github/scripts/test-crypto-census.sh
+      - .github/workflows/bake.yaml
+      - /README.md
+    acceptance:
+      - bash .github/scripts/test-crypto-census.sh
+      - python3 -I -m py_compile .github/scripts/crypto-census.py
+      - python3 -I -c 'import json; json.load(open(".github/scripts/crypto-exceptions.json"))'
+      - shellcheck -S error .github/scripts/test-crypto-census.sh
+      - grep -q 'crypto-census.py' .github/workflows/bake.yaml
+      - grep -q 'test-crypto-census.sh' .github/workflows/bake.yaml
+      - grep -qi 'post-quantum key exchange' README.md
+    character: structural
+  - phase: 4
+    title: caddy's smoke test asserts a hybrid handshake
+    intent: >-
+      In `images/caddy/smoke.sh`, add a section that starts the image with a minimal
+      Caddyfile serving one HTTPS site from a throwaway certificate, mounted read-only.
+      It runs `caddy run --config <file> --adapter caddyfile`, with a writable `XDG_DATA_HOME`.
+      From `postgres:18`, sharing the caddy container's network namespace, run `openssl
+      s_client -connect 127.0.0.1:<port> -servername <name> -tls1_3 -groups X25519MLKEM768`.
+      Assert the output contains `Negotiated TLS1.3 group: X25519MLKEM768`, print a
+      `FAIL:` line naming X25519MLKEM768 otherwise, and remove each container by name
+      in its own call. In `images/caddy/README.md`, state that Caddy 2.11.9 offers
+      X25519MLKEM768 by default and refuses SecP256r1MLKEM768 and SecP384r1MLKEM1024,
+      and that the certificate chain stays classical. Settles D-8.
+    scope: [images/caddy/smoke.sh, images/caddy/README.md]
+    acceptance:
+      - shellcheck -S error images/caddy/smoke.sh
+      - grep -q 'X25519MLKEM768' images/caddy/smoke.sh
+      - grep -q 'X25519MLKEM768' images/caddy/README.md
+    character: routine
+  - phase: 5
+    title: pgbouncer's smoke test asserts a hybrid client leg
+    intent: >-
+      In `images/pgbouncer/smoke.sh`, add a section that turns on client-leg TLS with
+      the image's `client_tls_sslmode`, `client_tls_key_file` and `client_tls_cert_file`.
+      It uses a throwaway certificate that pgbouncer's user can read, and leaves the
+      server leg as the suite already configures it. From the `postgres:18` sidecar,
+      run `openssl s_client -starttls postgres -tls1_3 -groups X25519MLKEM768` against
+      pgbouncer's port. Assert the output contains `Negotiated TLS1.3 group: X25519MLKEM768`,
+      and print a `FAIL:` line naming X25519MLKEM768 otherwise. Remove each container
+      by name in its own call. In `images/pgbouncer/README.md`, state that both legs
+      negotiate X25519MLKEM768 with the defaults, that it cannot be required because
+      `client_tls_ecdhcurve = X25519MLKEM768` is a fatal startup error in 1.26.1, and
+      that a deployment needing hybrid-only enforces it at the peers. Settles D-9.
+    scope: [images/pgbouncer/smoke.sh, images/pgbouncer/README.md]
+    acceptance:
+      - shellcheck -S error images/pgbouncer/smoke.sh
+      - grep -q 'X25519MLKEM768' images/pgbouncer/smoke.sh
+      - grep -q 'client_tls_ecdhcurve' images/pgbouncer/README.md
+    character: routine
+  - phase: 6
+    title: mihomo's GODEBUG turns hybrid on
+    intent: >-
+      In `images/mihomo/Dockerfile`, change the runtime stage's `ENV GODEBUG=multipathtcp=0`
+      to `ENV GODEBUG=multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1`. Keep the MPTCP comment,
+      and add one citing S-0006/D-10 that says why the binary's own defaults are overridden
+      here. In `images/mihomo/smoke.sh`, read the image's `Config.Env` with `image
+      inspect`, as the script already reads its labels. Assert the `GODEBUG` entry
+      holds `multipathtcp=0`, `tlsmlkem=1` and `tlssecpmlkem=1`, and print a `FAIL:`
+      line naming the missing key otherwise. In `images/mihomo/README.md`, say the
+      setting reaches mihomo's standard-library TLS (subscription and rule-provider
+      fetches, DoH), not its proxy protocols. Also say that an operator who sets their
+      own `GODEBUG` must keep all three keys. Settles D-10.
+    scope: [images/mihomo/Dockerfile, images/mihomo/smoke.sh, images/mihomo/README.md]
+    acceptance:
+      - hadolint -t error images/mihomo/Dockerfile
+      - shellcheck -S error images/mihomo/smoke.sh
+      - >-
+        grep -q '^ENV GODEBUG=multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1$' images/mihomo/Dockerfile
+      - grep -q 'tlsmlkem=1' images/mihomo/smoke.sh
+      - grep -q 'tlsmlkem' images/mihomo/README.md
+    character: routine

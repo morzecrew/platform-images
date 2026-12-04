@@ -79,6 +79,13 @@ python-distroless is tagged with the minor of `DISTROLESS_PYTHON_VERSION` and wi
 - Paths: `docker-bake.hcl` `images/python-distroless/README.md`
 - Consequence: a consumer pinning `python-distroless:3.14` gets the weekly rebuild again without an edit, and a consumer pinning the patch keeps it
 
+### S-0006/D-1 — `ASSUMED` (the images offer hybrid ML-KEM TLS, and CI checks it) — implementation: none
+
+An image offers hybrid key exchange and never requires it: where its TLS stack supports X25519MLKEM768, its default offers it and still accepts a client that offers only classical groups. Requiring hybrid is the deployment's setting. `README.md` describes each image as supported, offered, negotiated or required, or unknown when untested, and never as quantum-safe. It says that hybrid key exchange with a classical certificate is not PQ authentication.
+
+- Paths: `README.md`
+- Consequence: a classical-only client keeps connecting to every image after this document, and a deployment that wants hybrid-only must write its own group list
+
 <!-- /torve:managed -->
 
 <!-- torve:managed root index — rendered from the corpus; do not edit by hand -->
@@ -90,16 +97,18 @@ and invariants that govern it. `torve spec show S-NNNN/D-n`, `torve spec paths`
 `<file>` and `torve spec tests S-NNNN/D-n` read the same corpus from the worktree.
 
 - `images/` — 13 decision(s)
-- `images/caddy/` — 2 decision(s)
+- `images/acme-dns/` — 1 decision(s)
+- `images/caddy/` — 3 decision(s)
 - `images/caddy/rootfs/` — 3 decision(s)
 - `images/flyway/` — 0 decision(s)
 - `images/flyway/rootfs/` — 1 decision(s)
+- `images/mihomo/` — 1 decision(s)
 - `images/mihomo/entrypoint/` — 1 decision(s)
 - `images/npm-builder/` — 1 decision(s)
-- `images/pgbouncer/` — 5 decision(s)
+- `images/pgbouncer/` — 6 decision(s)
 - `images/pgbouncer/rootfs/` — 2 decision(s)
-- `images/postgres/` — 1 decision(s)
-- `images/postgres/rootfs/` — 2 decision(s)
+- `images/postgres/` — 3 decision(s)
+- `images/postgres/rootfs/` — 3 decision(s)
 - `images/postgres/rootfs/conf.d/` — 1 decision(s)
 - `images/python-distroless/` — 5 decision(s)
 - `images/python-distroless/rootfs/` — 1 decision(s)
