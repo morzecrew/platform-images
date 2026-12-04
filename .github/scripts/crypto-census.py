@@ -50,31 +50,42 @@ def uvarint(data, pos):
 
 def go_buildinfo(data):
     """Go's build info, laid out as debug/buildinfo reads it: None when the
-    file carries no magic, {} when it does but the info cannot be read, else
+    file carries no magic, {} when no aligned copy of it parses, else
     {"go": version, "modinfo": text}.
 
     The 32-byte header sits at a 16-byte-aligned offset: the magic, the
     pointer size at byte 14 and the flags at 15. With flags & 0x02, the inline
     format every Go 1.18+ binary writes, the version and the module info follow
     from byte 32 as varint-prefixed strings, the module info wrapped in two
-    16-byte sentinels."""
+    16-byte sentinels. A copy that does not parse is passed over for the next:
+    a binary that imports debug/buildinfo carries the magic as a string in its
+    rodata, which comes before the header in the file."""
     i = data.find(GO_MAGIC)
     if i < 0:
         return None
-    while i >= 0 and i % 16:
+    while i >= 0:
+        if i % 16 == 0:
+            info = go_header(data, i)
+            if info:
+                return info
         i = data.find(GO_MAGIC, i + 1)
-    if i < 0 or len(data) - i < 32 or not data[i + 15] & 0x02:
-        return {}
+    return {}
+
+
+def go_header(data, i):
+    """The build info whose header starts at i, or None."""
+    if len(data) - i < 32 or not data[i + 15] & 0x02:
+        return None
     pos, fields = i + 32, []
     for _ in range(2):
         size, pos = uvarint(data, pos)
         if size is None or pos + size > len(data):
-            return {}
+            return None
         fields.append(data[pos : pos + size])
         pos += size
     version, modinfo = fields
     if len(modinfo) < 33 or modinfo[-17:-16] != b"\n":
-        return {}
+        return None
     return {"go": version.decode("utf-8", "replace"), "modinfo": modinfo[16:-16].decode("utf-8", "replace")}
 
 
@@ -90,7 +101,8 @@ def go_facts(path, info):
     godebug = {}
     for line in info["modinfo"].splitlines():
         field = line.split("\t")
-        if field[0] == "path" and len(field) > 1:
+        # `mod` is the main module; `path`, the main package, can sit below it.
+        if field[0] == "mod" and len(field) > 1:
             record["main"] = field[1]
         elif field[0] == "build" and len(field) > 1 and field[1].startswith("DefaultGODEBUG="):
             pairs = field[1].removeprefix("DefaultGODEBUG=").split(",")

@@ -32,14 +32,22 @@ def uvarint(n):
         n >>= 7
     return out + bytes([n])
 
-def go_elf(version, godebug, main, aligned=True, truncated=False):
+def go_elf(version, godebug, main, aligned=True, truncated=False, decoy=False):
     # The ELF header carries no section headers; then the 32-byte build-info
     # header at a 16-byte-aligned offset (or 3 past one), pointer size 8,
     # flags 0x02 (inline), and the two varint-prefixed strings from byte 32.
     # The module info sits between two 16-byte sentinels and ends in "\n".
     data = ELF64 + bytes(48 + 4096)
+    if decoy:
+        # The magic as a string in rodata, as debug/buildinfo's importers carry
+        # it: aligned, with a header that reads, but no sentinels around its
+        # second string. The real header follows it.
+        data += b"\xff Go buildinf:" + bytes([8, 0x02]) + bytes(16) + uvarint(5) + b"go1.x" \
+            + uvarint(40) + b"x" * 40
+        data += bytes(-len(data) % 16)
     data += bytes(-len(data) % 16 + (0 if aligned else 3))
-    text = f"path\t{main}\nmod\t{main}\t(devel)\t\n"
+    # The main package sits below the main module, as xray's ./main does.
+    text = f"path\t{main}/cmd\nmod\t{main}\t(devel)\t\n"
     if godebug:
         text += f"build\tDefaultGODEBUG={godebug}\n"
     mod = b"\x30\x77\xaf\x0c\x92\x74\x08\x02\x41\xe1\xc1\x07\xe6\xd6\x18\xe6" + text.encode() \
@@ -77,6 +85,7 @@ both = {
 only_full = {
     "usr/bin/go-mlkem-off": go_elf("go1.27.4", "multipathtcp=0,tlsmlkem=0", "example.com/off"),
     "usr/bin/go-old": go_elf("go1.23.4", "", "example.com/old"),
+    "usr/bin/go-decoy": go_elf("go1.27.4", "tlsmlkem=0", "example.com/decoy", decoy=True),
     "usr/lib/libcrypto.so.3": ELF64 + bytes(64) + b"OpenSSL 3.5.9 30 Sep 2026\x00",
     "usr/lib/libtls.so": ELF64 + bytes(64) + b"LibreSSL 4.0.0\x00",
     "usr/bin/linker": linker(),
@@ -135,13 +144,15 @@ check facts "tlssecpmlkem=0 alone leaves X25519MLKEM768 on" \
 	"go['/usr/bin/go-secp-off']['hybrid_kex_default'] == 'on' and go['/usr/bin/go-secp-off']['secp_hybrids_default'] == 'off'"
 check facts "neither key: both on, and only tls and x509 keys are kept" \
 	"go['/usr/bin/go-default']['hybrid_kex_default'] == 'on' and go['/usr/bin/go-default']['secp_hybrids_default'] == 'on' and go['/usr/bin/go-default']['tls_godebug'] == {'x509usepolicies': '0'}"
+check facts "an aligned magic that does not parse is passed over for the real header" \
+	"go['/usr/bin/go-decoy']['hybrid_kex_default'] == 'off' and go['/usr/bin/go-decoy']['main'] == 'example.com/decoy'"
 check facts "Go before 1.24 has no X25519MLKEM768" \
 	"go['/usr/bin/go-old']['hybrid_kex_default'] == 'off' and go['/usr/bin/go-old']['secp_hybrids_default'] == 'off'"
 for cut in truncated unaligned; do
 	check facts "${cut} build info is unknown, never on" \
 		"go['/usr/bin/go-${cut}']['hybrid_kex_default'] == 'unknown' and go['/usr/bin/go-${cut}']['secp_hybrids_default'] == 'unknown' and go['/usr/bin/go-${cut}']['go'] is None"
 done
-check facts "a symlink and a non-ELF file are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 6"
+check facts "a symlink and a non-ELF file are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 7"
 check facts "the OpenSSL and LibreSSL banners" \
 	"sorted((x['path'], x['banner']) for x in r['tls_libraries']) == [('/usr/lib/libcrypto.so.3', 'OpenSSL 3.5.9'), ('/usr/lib/libtls.so', 'LibreSSL 4.0.0')]"
 check facts "only the ELF whose NEEDED names libssl links it" "r['ssl_linkers'] == ['/usr/bin/linker']"
@@ -153,20 +164,25 @@ echo "ok: the census reports each fact, and unknown where build info cannot be r
 # --- S-0006/D-6: the policy -------------------------------------------------
 
 check facts "without exceptions, each binary with hybrid off is a violation" \
-	"violations == ['/usr/bin/go-mlkem-off', '/usr/bin/go-old'] and applied == []"
+	"violations == ['/usr/bin/go-decoy', '/usr/bin/go-mlkem-off', '/usr/bin/go-old'] and applied == []"
 grep -q 'FAIL: S-0006/D-6: t /usr/bin/go-mlkem-off' "${WORK}/facts.out" || fail "the violation is not printed"
 
-exceptions "${WORK}/current.json" t:/usr/bin/go-mlkem-off:2999-12-31 t:/usr/bin/go-old:2999-12-31
+exceptions "${WORK}/current.json" t:/usr/bin/go-mlkem-off:2999-12-31 t:/usr/bin/go-old:2999-12-31 \
+	t:/usr/bin/go-decoy:2999-12-31
 run excepted 0 "${WORK}/full" --exceptions "${WORK}/current.json"
-check excepted "current exceptions are applied" "violations == [] and applied == ['/usr/bin/go-mlkem-off', '/usr/bin/go-old']"
+check excepted "current exceptions are applied" \
+	"violations == [] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-mlkem-off', '/usr/bin/go-old']"
 
-exceptions "${WORK}/expired.json" t:/usr/bin/go-mlkem-off:2000-01-01 t:/usr/bin/go-old:2999-12-31
+exceptions "${WORK}/expired.json" t:/usr/bin/go-mlkem-off:2000-01-01 t:/usr/bin/go-old:2999-12-31 \
+	t:/usr/bin/go-decoy:2999-12-31
 run expired 1 "${WORK}/full" --exceptions "${WORK}/expired.json"
-check expired "an exception past its date does not apply" "violations == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-old']"
+check expired "an exception past its date does not apply" \
+	"violations == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-old']"
 
-exceptions "${WORK}/other.json" other:/usr/bin/go-mlkem-off:2999-12-31 other:/usr/bin/go-old:2999-12-31
+exceptions "${WORK}/other.json" other:/usr/bin/go-mlkem-off:2999-12-31 other:/usr/bin/go-old:2999-12-31 \
+	other:/usr/bin/go-decoy:2999-12-31
 run other 1 "${WORK}/full" --exceptions "${WORK}/other.json"
-check other "an exception names its target" "violations == ['/usr/bin/go-mlkem-off', '/usr/bin/go-old']"
+check other "an exception names its target" "violations == ['/usr/bin/go-decoy', '/usr/bin/go-mlkem-off', '/usr/bin/go-old']"
 
 run clean 0 "${WORK}/clean"
 check clean "tlssecpmlkem=0 alone and unknown build info are not violations" "violations == [] and len(go) == 4"
