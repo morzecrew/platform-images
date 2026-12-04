@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -120,15 +121,28 @@ func systemDNS(configs []*envconf.Config) error {
 // macOS: its gateway, the peer of the utun's point-to-point address, which
 // is the first IPv4 prefix in `gateway`, else 169.254.10.1.
 func tunResolver(configs []*envconf.Config) (netip.Addr, error) {
-	var tuns []map[string]any
-	for _, c := range configs {
+	// The inbounds Xray runs: the first file's, then each later file's in
+	// place of the first with its tag, else after them (Config.Override).
+	var inbounds []map[string]any
+	tag := func(in map[string]any) string { t, _ := in["tag"].(string); return t }
+	for i, c := range configs {
 		doc, _ := c.Doc.(map[string]any)
-		inbounds, _ := doc["inbounds"].([]any)
-		for _, in := range inbounds {
-			if in, _ := in.(map[string]any); in["protocol"] == "tun" {
-				settings, _ := in["settings"].(map[string]any)
-				tuns = append(tuns, settings)
+		list, _ := doc["inbounds"].([]any)
+		for _, x := range list {
+			in, _ := x.(map[string]any)
+			j := slices.IndexFunc(inbounds, func(e map[string]any) bool { return tag(e) == tag(in) })
+			if i > 0 && j >= 0 {
+				inbounds[j] = in
+			} else {
+				inbounds = append(inbounds, in)
 			}
+		}
+	}
+	var tuns []map[string]any
+	for _, in := range inbounds {
+		if p, _ := in["protocol"].(string); strings.EqualFold(p, "tun") {
+			settings, _ := in["settings"].(map[string]any)
+			tuns = append(tuns, settings)
 		}
 	}
 	if len(tuns) != 1 {

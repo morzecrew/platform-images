@@ -54,6 +54,9 @@ func TestTunResolver(t *testing.T) {
 		return map[string]any{"inbounds": []any{map[string]any{"protocol": "tun", "settings": s}}}
 	}
 	other := map[string]any{"inbounds": []any{map[string]any{"protocol": "socks"}}, "outbounds": []any{}}
+	tagged := func(tag, protocol string) map[string]any {
+		return map[string]any{"inbounds": []any{map[string]any{"tag": tag, "protocol": protocol}}}
+	}
 	for _, c := range []struct {
 		name    string
 		configs []*envconf.Config
@@ -64,7 +67,12 @@ func TestTunResolver(t *testing.T) {
 		{"only IPv6", cfg(tun("fd00::1/64")), ""},
 		{"not a prefix", cfg(tun("10.7.0.1")), ""},
 		{"no tun inbound", cfg(other), ""},
-		{"two", cfg(tun(), tun()), ""},
+		{"a later file's untagged tun in place of an earlier one", cfg(tun("10.7.0.1/30"), tun("10.9.0.1/30")), "10.9.0.1"},
+		{"two in one file", cfg(map[string]any{"inbounds": []any{tun()["inbounds"].([]any)[0], tun()["inbounds"].([]any)[0]}}), ""},
+		{"TUN, as Xray reads any case", cfg(tagged("t", "TUN")), "169.254.10.1"},
+		{"a later file's inbound in place of the tun", cfg(tagged("t", "tun"), tagged("t", "socks")), ""},
+		{"a later file's tun in place of another inbound", cfg(tagged("t", "socks"), tagged("t", "tun")), "169.254.10.1"},
+		{"a second tun with another tag", cfg(tagged("a", "tun"), tagged("b", "tun")), ""},
 	} {
 		got, err := tunResolver(c.configs)
 		if c.want == "" && err == nil {

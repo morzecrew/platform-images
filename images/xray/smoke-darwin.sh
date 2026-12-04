@@ -82,6 +82,7 @@ for _ in $(seq 40); do
 	kill -0 "${PID}" 2>/dev/null || fail "the entrypoint exited"
 	sleep 0.5
 done
+ifconfig "${TUN}" >/dev/null 2>&1 || fail "${TUN} is not up after 20 seconds"
 sleep 1
 
 case "$(ps -p "${PID}" -o command=)" in
