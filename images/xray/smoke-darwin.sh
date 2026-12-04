@@ -107,18 +107,22 @@ resolves www.example.com || fail "the system resolver does not resolve www.examp
 grep -q "accepted udp:${GW}:53 \[tun -> dns\]" "${WORK}/access.log" || fail "the lookup did not cross ${TUN}"
 pass "the system resolver is ${GW}, and a lookup through it crosses ${TUN} to the dns outbound"
 
+# The scutil session the entrypoint started, now Xray's child.
+SCUTIL="$(pgrep -P "${PID}" -x scutil)" || fail "no scutil session under Xray"
 kill -9 "${PID}"
 wait "${PID}" 2>/dev/null || true
 PID=""
+tun_gone() { ! ifconfig "${TUN}" >/dev/null 2>&1; }
+routes_gone() { ! netstat -rn -f inet | awk -v t="${TUN}" '$4 == t { f = 1 } END { exit !f }'; }
 for _ in $(seq 20); do
-	[ "$(first_resolver)" = "${BASE}" ] && break
+	tun_gone && routes_gone && [ "$(first_resolver)" = "${BASE}" ] && ! kill -0 "${SCUTIL}" 2>/dev/null && break
 	sleep 0.5
 done
-! ifconfig "${TUN}" >/dev/null 2>&1 || fail "${TUN} outlived Xray"
-! netstat -rn -f inet | awk -v t="${TUN}" '$4 == t { f = 1 } END { exit !f }' || fail "routes on ${TUN} outlived Xray"
+tun_gone || fail "${TUN} outlived Xray"
+routes_gone || fail "routes on ${TUN} outlived Xray"
 [ "$(route_if 203.0.113.1)" = "${PHYS}" ] || fail "203.0.113.1 is routed to $(route_if 203.0.113.1), not ${PHYS}"
 [ "$(first_resolver)" = "${BASE}" ] || fail "the first resolver after Xray is $(first_resolver), not ${BASE}"
 ! scutil --dns | grep -q "${GW}" || fail "${GW} is still a resolver"
-! pgrep -x scutil >/dev/null || fail "scutil outlived Xray"
+! kill -0 "${SCUTIL}" 2>/dev/null || fail "Xray's scutil session (${SCUTIL}) outlived it"
 resolves www.example.org || fail "nothing resolves after Xray"
 pass "after kill -9: ${TUN}, its routes and the resolver are gone, and ${BASE} resolves again"
