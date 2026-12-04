@@ -35,9 +35,20 @@ WORKDIR /src
 RUN --mount=type=bind,source=patches,target=/patches \
     apk add --no-cache patch >/dev/null \
     && for p in /patches/*.patch; do patch -p1 --no-backup-if-mismatch <"${p}" || exit 1; done
+# S-0006/D-4: upstream's go.mod declares an old `go` line, and Go keeps that
+# release's TLS defaults for its main module: hybrid ML-KEM key exchange off,
+# SHA-1 TLS 1.2 handshake signatures allowed. A godebug block in go.mod is
+# written into the binary's build info, where an operator's own GODEBUG
+# cannot drop it the way it replaces the runtime ENV below.
+RUN go mod edit -godebug=tlsmlkem=1 -godebug=tlssecpmlkem=1 -godebug=tlssha1=0
 RUN CGO_ENABLED=0 go test ./pkg/api/ \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o /out/acme-dns . \
     && mkdir -p /out/doc && cp LICENSE /out/doc/
+# Refuse a binary the edit above did not reach: a future go.mod that defeats
+# it fails here instead of shipping classical-only key exchange.
+RUN go version -m /out/acme-dns >/tmp/buildinfo \
+    && grep -q 'DefaultGODEBUG=.*tlsmlkem=1' /tmp/buildinfo \
+    && ! grep -E 'DefaultGODEBUG=.*(tlsmlkem=0|tlssecpmlkem=0|tlssha1=1)' /tmp/buildinfo
 
 FROM alpine:${ALPINE_VERSION}
 
