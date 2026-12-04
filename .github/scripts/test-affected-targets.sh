@@ -83,6 +83,9 @@ case_ "an AGENTS.md projection alone" '[]' 'echo y > images/a/AGENTS.md && echo 
 case_ "a file no target reads" '[]' 'echo y > notes.txt' --base "${BASE}"
 case_ "a new target" '["e"]' 'mkdir images/e && echo "FROM scratch" > images/e/Dockerfile && sed -i.bak "s/\"d\"\]/\"d\", \"e\"]/" docker-bake.hcl && rm docker-bake.hcl.bak && printf "target \"e\" {\n  context = \"./images/e\"\n}\n" >> docker-bake.hcl' --base "${BASE}"
 case_ "a build workflow" '["a", "b", "c", "d"]' 'echo y >> .github/workflows/bake.yaml' --base "${BASE}"
+# S-0006/D-7: every leg runs the census on its image, so an exception
+# removed or a reader changed has to meet every image.
+case_ "a census exception" '["a", "b", "c", "d"]' 'mkdir -p .github/scripts && echo y > .github/scripts/crypto-exceptions.json' --base "${BASE}"
 case_ "no base" '["a", "b", "c", "d"]' 'true'
 case_ "an unknown base" '["a", "b", "c", "d"]' 'true' --base 0000000000000000000000000000000000000000
 case_ "a base the bake file does not print at" '["a", "b", "c", "d"]' 'true' --base "$(git rev-parse "${BASE}^")"
