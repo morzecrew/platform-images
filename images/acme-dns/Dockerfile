@@ -21,7 +21,7 @@ ARG ACME_DNS_COMMIT=4e5a69e5fb742dde4f755b7f56aee2aea76e19bf
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.4
 # renovate: datasource=docker depName=alpine versioning=docker
-ARG ALPINE_VERSION=3.22
+ARG ALPINE_VERSION=3.25
 
 FROM golang:${GO_VERSION}-alpine AS build
 ARG ACME_DNS_VERSION

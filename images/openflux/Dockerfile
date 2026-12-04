@@ -21,7 +21,7 @@ ARG OPENFLUX_COMMIT=f492a1a33b7581ad8f88118f97e0b866adda3cdc
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.4
 # renovate: datasource=docker depName=alpine versioning=docker
-ARG ALPINE_VERSION=3.22
+ARG ALPINE_VERSION=3.25
 
 FROM golang:${GO_VERSION}-alpine AS build
 ARG OPENFLUX_VERSION

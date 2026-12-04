@@ -537,7 +537,7 @@ target "mihomo" {
 # versioning keeps it to a release such as 3.24, never a patch tag.
 # renovate: datasource=docker depName=alpine versioning=docker
 variable "ALPINE_VERSION" {
-  default = "3.22"
+  default = "3.25"
 }
 
 # Repology spells Alpine's package revision too (2.6.23-r0); the tag and
