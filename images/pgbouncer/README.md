@@ -112,9 +112,12 @@ password would not be the one given.
 
 ### TLS and hybrid key exchange
 
-TLS is off on both legs until a deployment sets it through the passthrough
-channel: `client_tls_*` toward clients, `server_tls_*` toward Postgres. Both
-legs negotiate the hybrid group X25519MLKEM768 with PgBouncer's defaults,
+Toward clients, TLS is off until a deployment turns it on through the
+passthrough channel's `client_tls_*` keys. Toward Postgres, PgBouncer's default
+`server_tls_sslmode = prefer` asks for TLS and falls back to plaintext if
+Postgres refuses it, and checks no certificate. Set `server_tls_sslmode` to
+`verify-full`, with `server_tls_ca_file`, when the leg must be encrypted and
+authenticated. Both legs negotiate the hybrid group X25519MLKEM768 with PgBouncer's defaults,
 because it leaves OpenSSL 3.5's default group list in place. The smoke test
 asserts this on the client leg. The server leg reached a Postgres that accepts
 only hybrid groups, with `verify-full`, when measured for S-0006 but is not

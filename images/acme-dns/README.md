@@ -62,8 +62,9 @@ signatures (`tlssha1=1`). The build reverses all three before compiling (S-0006/
 go mod edit -godebug=tlsmlkem=1 -godebug=tlssecpmlkem=1 -godebug=tlssha1=0
 ```
 
-The setting is written into the binary's build info, so it holds whatever `GODEBUG` an operator sets at
-runtime. Both ends then offer X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, and still connect to
+The setting is written into the binary's build info as its defaults. An operator's own `GODEBUG` replaces
+the image's `multipathtcp=0` wholesale but keeps these unless it names them, and a runtime
+`GODEBUG=tlsmlkem=0` still turns hybrid off, as it does for any Go program. Both ends then offer X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, and still connect to
 a peer that offers only classical groups. None of acme-dns's peers needs SHA-1: Let's Encrypt and current
 ACME clients don't use it. After `go build`, the build reads the binary with `go version -m` and refuses
 it if `DefaultGODEBUG` still turns hybrid off or allows SHA-1. A future upstream `go.mod` that defeats the

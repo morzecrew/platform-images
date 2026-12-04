@@ -154,18 +154,23 @@ share is given X25519.
 allowlist. Turn TLS on with a mounted fragment in `/etc/postgresql/conf.d/`.
 That fragment, a `-c` flag or `ALTER SYSTEM` overrides the baked
 `ssl_groups`, and a deployment that already sets its own keeps it. To require
-hybrid, name only the hybrid groups:
+hybrid, name only the hybrid groups and refuse TLS 1.2:
 
 ```ini
 ssl = on
 ssl_cert_file = '/run/secrets/server.crt'
 ssl_key_file = '/run/secrets/server.key'
+ssl_min_protocol_version = 'TLSv1.3'
 ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768'
 ```
 
-That list refuses every client that offers only classical groups, so set it
-only once every client is known to offer hybrid. libpq, pgJDBC on JDK 25 and
-Python 3.15 on OpenSSL 3.5 do so with their defaults.
+Both lines are needed. Hybrid groups exist only in TLS 1.3, and a TLS 1.2
+client can still connect through a cipher that ignores `ssl_groups`, such as
+RSA key exchange with an RSA certificate under the default `ssl_ciphers`.
+Together they refuse every client that offers only classical key exchange, so
+set them only once every client is known to offer hybrid. These do with their
+defaults: libpq linked against OpenSSL 3.5 or later, pgJDBC on JDK 25, and
+Python 3.15 on OpenSSL 3.5.
 
 Hybrid key exchange protects the session keys against a later quantum attack
 on recorded traffic. The certificate is still classical, so the server's
