@@ -53,23 +53,41 @@ def go_buildinfo(data):
     file carries no magic, {} when no aligned copy of it parses, else
     {"go": version, "modinfo": text}.
 
-    The 32-byte header sits at a 16-byte-aligned offset: the magic, the
-    pointer size at byte 14 and the flags at 15. With flags & 0x02, the inline
-    format every Go 1.18+ binary writes, the version and the module info follow
-    from byte 32 as varint-prefixed strings, the module info wrapped in two
-    16-byte sentinels. A copy that does not parse is passed over for the next:
-    a binary that imports debug/buildinfo carries the magic as a string in its
-    rodata, which comes before the header in the file."""
-    i = data.find(GO_MAGIC)
-    if i < 0:
+    Like Go's reader, it looks only inside the `.go.buildinfo` section when
+    the ELF has one: the magic, a whole header or another binary's build info
+    can sit earlier in the file, as a string or an embedded file, and claim
+    defaults this binary does not have. Without that section the whole file is
+    searched. The 32-byte header sits at a 16-byte-aligned offset: the magic,
+    the pointer size at byte 14 and the flags at 15. With flags & 0x02, the
+    inline format every Go 1.18+ binary writes, the version and the module info
+    follow from byte 32 as varint-prefixed strings, the module info wrapped in
+    two 16-byte sentinels. A copy that does not parse is passed over for the
+    next."""
+    if GO_MAGIC not in data:
         return None
+    start, end = go_section(data)
+    i = data.find(GO_MAGIC, start, end)
     while i >= 0:
         if i % 16 == 0:
             info = go_header(data, i)
             if info:
                 return info
-        i = data.find(GO_MAGIC, i + 1)
+        i = data.find(GO_MAGIC, i + 1, end)
     return {}
+
+
+def go_section(data):
+    """The file range of the ELF's .go.buildinfo section, or the whole file
+    when it has none or its section headers cannot be read."""
+    try:
+        _, _, sections, names = elf_sections(data)
+        for section in sections:
+            start = names + section[0]
+            if data[start : data.index(b"\x00", start)] == b".go.buildinfo":
+                return section[4], section[4] + section[5]
+    except (struct.error, IndexError, ValueError):
+        pass
+    return 0, len(data)
 
 
 def go_header(data, i):
@@ -120,22 +138,33 @@ def go_facts(path, info):
     return record
 
 
+def elf_sections(data):
+    """An ELF's byte order, class, section headers and the file offset of its
+    section-name table. Each header is a tuple whose fields 0, 1, 4, 5 and 6
+    are its name offset, type, file offset, size and link. Raises
+    struct.error, IndexError or ValueError on a file it cannot read."""
+    if data[4] not in (1, 2) or data[5] not in (1, 2):
+        raise ValueError("not an ELF class or byte order")
+    e = "<" if data[5] == 1 else ">"
+    if data[4] == 2:
+        (shoff,) = struct.unpack_from(e + "Q", data, 0x28)
+        shentsize, shnum, shstrndx = struct.unpack_from(e + "HHH", data, 0x3A)
+        header = e + "IIQQQQIIQQ"
+    else:
+        (shoff,) = struct.unpack_from(e + "I", data, 0x20)
+        shentsize, shnum, shstrndx = struct.unpack_from(e + "HHH", data, 0x2E)
+        header = e + "IIIIIIIIII"
+    sections = [struct.unpack_from(header, data, shoff + n * shentsize) for n in range(shnum)]
+    names = sections[shstrndx][4] if shstrndx < len(sections) else 0
+    return e, data[4], sections, names
+
+
 def needed(data):
     """An ELF's DT_NEEDED names, read from its section headers; [] when it
     has none or they cannot be read."""
     try:
-        if data[4] not in (1, 2) or data[5] not in (1, 2):
-            return []
-        e = "<" if data[5] == 1 else ">"
-        if data[4] == 2:
-            (shoff,) = struct.unpack_from(e + "Q", data, 0x28)
-            shentsize, shnum = struct.unpack_from(e + "HH", data, 0x3A)
-            header, entry = e + "IIQQQQIIQQ", e + "qQ"
-        else:
-            (shoff,) = struct.unpack_from(e + "I", data, 0x20)
-            shentsize, shnum = struct.unpack_from(e + "HH", data, 0x2E)
-            header, entry = e + "IIIIIIIIII", e + "iI"
-        sections = [struct.unpack_from(header, data, shoff + n * shentsize) for n in range(shnum)]
+        e, elf_class, sections, _ = elf_sections(data)
+        entry = e + ("qQ" if elf_class == 2 else "iI")
         names = []
         for section in sections:
             if section[1] != 6:  # SHT_DYNAMIC
