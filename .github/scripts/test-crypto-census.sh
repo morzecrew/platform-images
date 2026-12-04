@@ -49,7 +49,8 @@ def buildinfo(version, godebug, main, truncated=False):
 
 def go_elf(version, godebug, main, aligned=True, truncated=False, decoy=None):
     # An ELF header, then the build info at a 16-byte-aligned offset (or 3
-    # past one). Only the "whole" decoy gives the file section headers.
+    # past one). Only the "whole" decoy gives the file section headers, and
+    # only the "sectionless" one program headers.
     data = bytearray(ELF64 + bytes(48 + 4096))
     if decoy == "broken":
         # The magic as a string in rodata, as debug/buildinfo's importers carry
@@ -57,10 +58,12 @@ def go_elf(version, godebug, main, aligned=True, truncated=False, decoy=None):
         # second string. The real header follows it.
         data += b"\xff Go buildinf:" + bytes([8, 0x02]) + bytes(16) + uvarint(5) + b"go1.x" \
             + uvarint(40) + b"x" * 40
-    elif decoy == "whole":
+    elif decoy in ("whole", "sectionless"):
         # Another binary's build info, earlier in the file and parsing in full,
         # as one embedded with go:embed would be. It claims Go's defaults, and
-        # only .go.buildinfo says which build info is this binary's.
+        # only .go.buildinfo, or without section headers the writable PT_LOAD
+        # segment, says which build info is this binary's.
+        rodata = len(data)
         data += buildinfo(version, "", "example.com/embedded")
     data += bytes(-len(data) % 16)
     data += bytes(-len(data) % 16 + (0 if aligned else 3))
@@ -76,6 +79,15 @@ def go_elf(version, godebug, main, aligned=True, truncated=False, decoy=None):
         data += struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, table, len(names), 0, 0, 1, 0)
         struct.pack_into("<Q", data, 0x28, shoff)
         struct.pack_into("<HHH", data, 0x3A, 64, 3, 2)
+    if decoy == "sectionless":
+        # A read-only, then a read-write PT_LOAD, as the linker lays them out.
+        end = len(data)
+        data += bytes(-len(data) % 8)
+        phoff = len(data)
+        data += struct.pack("<IIQQQQQQ", 1, 4, rodata, 0, 0, start - rodata, start - rodata, 16)
+        data += struct.pack("<IIQQQQQQ", 1, 6, start, 0, 0, end - start, end - start, 16)
+        struct.pack_into("<Q", data, 0x20, phoff)
+        struct.pack_into("<HH", data, 0x36, 56, 2)
     return bytes(data)
 
 def linker():
@@ -107,6 +119,7 @@ only_full = {
     "usr/bin/go-old": go_elf("go1.23.4", "", "example.com/old"),
     "usr/bin/go-decoy": go_elf("go1.27.4", "tlsmlkem=0", "example.com/decoy", decoy="broken"),
     "usr/bin/go-embeds": go_elf("go1.27.4", "tlsmlkem=0", "example.com/embeds", decoy="whole"),
+    "usr/bin/go-sectionless": go_elf("go1.27.4", "tlsmlkem=0", "example.com/bare", decoy="sectionless"),
     "usr/lib/libcrypto.so.3": ELF64 + bytes(64) + b"OpenSSL 3.5.9 30 Sep 2026\x00",
     "usr/lib/libtls.so": ELF64 + bytes(64) + b"LibreSSL 4.0.0\x00",
     "usr/bin/linker": linker(),
@@ -169,13 +182,15 @@ check facts "an aligned magic that does not parse is passed over for the real he
 	"go['/usr/bin/go-decoy']['hybrid_kex_default'] == 'off' and go['/usr/bin/go-decoy']['main'] == 'example.com/decoy'"
 check facts "only .go.buildinfo is read when the ELF has one" \
 	"go['/usr/bin/go-embeds']['hybrid_kex_default'] == 'off' and go['/usr/bin/go-embeds']['main'] == 'example.com/embeds'"
+check facts "without section headers, only the writable PT_LOAD segment is read" \
+	"go['/usr/bin/go-sectionless']['hybrid_kex_default'] == 'off' and go['/usr/bin/go-sectionless']['main'] == 'example.com/bare'"
 check facts "Go before 1.24 has no X25519MLKEM768" \
 	"go['/usr/bin/go-old']['hybrid_kex_default'] == 'off' and go['/usr/bin/go-old']['secp_hybrids_default'] == 'off'"
 for cut in truncated unaligned; do
 	check facts "${cut} build info is unknown, never on" \
 		"go['/usr/bin/go-${cut}']['hybrid_kex_default'] == 'unknown' and go['/usr/bin/go-${cut}']['secp_hybrids_default'] == 'unknown' and go['/usr/bin/go-${cut}']['go'] is None"
 done
-check facts "a symlink and a non-ELF file are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 8"
+check facts "a symlink and a non-ELF file are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 9"
 check facts "the OpenSSL and LibreSSL banners" \
 	"sorted((x['path'], x['banner']) for x in r['tls_libraries']) == [('/usr/lib/libcrypto.so.3', 'OpenSSL 3.5.9'), ('/usr/lib/libtls.so', 'LibreSSL 4.0.0')]"
 check facts "only the ELF whose NEEDED names libssl links it" "r['ssl_linkers'] == ['/usr/bin/linker']"
@@ -187,25 +202,25 @@ echo "ok: the census reports each fact, and unknown where build info cannot be r
 # --- S-0006/D-6: the policy -------------------------------------------------
 
 check facts "without exceptions, each binary with hybrid off is a violation" \
-	"violations == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old'] and applied == []"
+	"violations == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old', '/usr/bin/go-sectionless'] and applied == []"
 grep -q 'FAIL: S-0006/D-6: t /usr/bin/go-mlkem-off' "${WORK}/facts.out" || fail "the violation is not printed"
 
 exceptions "${WORK}/current.json" t:/usr/bin/go-mlkem-off:2999-12-31 t:/usr/bin/go-old:2999-12-31 \
-	t:/usr/bin/go-decoy:2999-12-31 t:/usr/bin/go-embeds:2999-12-31
+	t:/usr/bin/go-decoy:2999-12-31 t:/usr/bin/go-embeds:2999-12-31 t:/usr/bin/go-sectionless:2999-12-31
 run excepted 0 "${WORK}/full" --exceptions "${WORK}/current.json"
 check excepted "current exceptions are applied" \
-	"violations == [] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old']"
+	"violations == [] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old', '/usr/bin/go-sectionless']"
 
 exceptions "${WORK}/expired.json" t:/usr/bin/go-mlkem-off:2000-01-01 t:/usr/bin/go-old:2999-12-31 \
-	t:/usr/bin/go-decoy:2999-12-31 t:/usr/bin/go-embeds:2999-12-31
+	t:/usr/bin/go-decoy:2999-12-31 t:/usr/bin/go-embeds:2999-12-31 t:/usr/bin/go-sectionless:2999-12-31
 run expired 1 "${WORK}/full" --exceptions "${WORK}/expired.json"
 check expired "an exception past its date does not apply" \
-	"violations == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-old']"
+	"violations == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-old', '/usr/bin/go-sectionless']"
 
 exceptions "${WORK}/other.json" other:/usr/bin/go-mlkem-off:2999-12-31 other:/usr/bin/go-old:2999-12-31 \
-	other:/usr/bin/go-decoy:2999-12-31 other:/usr/bin/go-embeds:2999-12-31
+	other:/usr/bin/go-decoy:2999-12-31 other:/usr/bin/go-embeds:2999-12-31 other:/usr/bin/go-sectionless:2999-12-31
 run other 1 "${WORK}/full" --exceptions "${WORK}/other.json"
-check other "an exception names its target" "violations == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old']"
+check other "an exception names its target" "violations == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old', '/usr/bin/go-sectionless']"
 
 run clean 0 "${WORK}/clean"
 check clean "tlssecpmlkem=0 alone and unknown build info are not violations" "violations == [] and len(go) == 4"

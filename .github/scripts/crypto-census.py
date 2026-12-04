@@ -53,11 +53,10 @@ def go_buildinfo(data):
     file carries no magic, {} when no aligned copy of it parses, else
     {"go": version, "modinfo": text}.
 
-    Like Go's reader, it looks only inside the `.go.buildinfo` section when
-    the ELF has one: the magic, a whole header or another binary's build info
-    can sit earlier in the file, as a string or an embedded file, and claim
-    defaults this binary does not have. Without that section the whole file is
-    searched. The 32-byte header sits at a 16-byte-aligned offset: the magic,
+    It searches where Go's reader does (go_section): the magic, a whole
+    header or another binary's build info can sit elsewhere in the file, as a
+    string or an embedded file, and claim defaults this binary does not have.
+    The 32-byte header sits at a 16-byte-aligned offset: the magic,
     the pointer size at byte 14 and the flags at 15. With flags & 0x02, the
     inline format every Go 1.18+ binary writes, the version and the module info
     follow from byte 32 as varint-prefixed strings, the module info wrapped in
@@ -77,14 +76,22 @@ def go_buildinfo(data):
 
 
 def go_section(data):
-    """The file range of the ELF's .go.buildinfo section, or the whole file
-    when it has none or its section headers cannot be read."""
+    """The file range debug/buildinfo searches: the ELF's .go.buildinfo
+    section, else its first PT_LOAD segment that is writable and not
+    executable. The whole file only when the ELF has neither, or its headers
+    cannot be read."""
     try:
         _, _, sections, names = elf_sections(data)
         for section in sections:
             start = names + section[0]
             if data[start : data.index(b"\x00", start)] == b".go.buildinfo":
                 return section[4], section[4] + section[5]
+    except (struct.error, IndexError, ValueError):
+        pass
+    try:
+        for kind, flags, offset, size in elf_segments(data):
+            if kind == 1 and flags & 3 == 2:  # PT_LOAD; PF_W without PF_X
+                return offset, offset + size
     except (struct.error, IndexError, ValueError):
         pass
     return 0, len(data)
@@ -157,6 +164,23 @@ def elf_sections(data):
     sections = [struct.unpack_from(header, data, shoff + n * shentsize) for n in range(shnum)]
     names = sections[shstrndx][4] if shstrndx < len(sections) else 0
     return e, data[4], sections, names
+
+
+def elf_segments(data):
+    """An ELF's program headers as (type, flags, file offset, file size).
+    Raises struct.error, IndexError or ValueError on a file it cannot read."""
+    if data[4] not in (1, 2) or data[5] not in (1, 2):
+        raise ValueError("not an ELF class or byte order")
+    e = "<" if data[5] == 1 else ">"
+    if data[4] == 2:
+        (phoff,) = struct.unpack_from(e + "Q", data, 0x20)
+        phentsize, phnum = struct.unpack_from(e + "HH", data, 0x36)
+        rows = (struct.unpack_from(e + "IIQQQQQQ", data, phoff + n * phentsize) for n in range(phnum))
+        return [(kind, flags, offset, size) for kind, flags, offset, _, _, size, _, _ in rows]
+    (phoff,) = struct.unpack_from(e + "I", data, 0x1C)
+    phentsize, phnum = struct.unpack_from(e + "HH", data, 0x2A)
+    rows = (struct.unpack_from(e + "IIIIIIII", data, phoff + n * phentsize) for n in range(phnum))
+    return [(kind, flags, offset, size) for kind, offset, _, _, size, _, flags, _ in rows]
 
 
 def needed(data):
