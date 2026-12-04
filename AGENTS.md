@@ -79,7 +79,7 @@ python-distroless is tagged with the minor of `DISTROLESS_PYTHON_VERSION` and wi
 - Paths: `docker-bake.hcl` `images/python-distroless/README.md`
 - Consequence: a consumer pinning `python-distroless:3.14` gets the weekly rebuild again without an edit, and a consumer pinning the patch keeps it
 
-### S-0006/D-1 — `ASSUMED` (the images offer hybrid ML-KEM TLS, and CI checks it) — implementation: none
+### S-0006/D-1 — `ASSUMED` (the images offer hybrid ML-KEM TLS, and CI checks it)
 
 An image offers hybrid key exchange and never requires it: where its TLS stack supports X25519MLKEM768, its default offers it and still accepts a client that offers only classical groups. Requiring hybrid is the deployment's setting. `README.md` describes each image as supported, offered, negotiated or required, or unknown when untested, and never as quantum-safe. It says that hybrid key exchange with a classical certificate is not PQ authentication.
 

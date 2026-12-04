@@ -2,7 +2,7 @@
 
 ## Decisions governing `images/acme-dns/`
 
-### S-0006/D-4 — `ASSUMED` (the images offer hybrid ML-KEM TLS, and CI checks it) — implementation: none
+### S-0006/D-4 — `ASSUMED` (the images offer hybrid ML-KEM TLS, and CI checks it)
 
 `images/acme-dns/Dockerfile`'s build stage runs `go mod edit -godebug=tlsmlkem=1 -godebug=tlssecpmlkem=1 -godebug=tlssha1=0` before `go build`. The build fails if `go version -m` shows `tlsmlkem=0`, `tlssecpmlkem=0` or `tlssha1=1` in the binary's `DefaultGODEBUG`. `images/acme-dns/README.md` names the edit and why it is there.
 
