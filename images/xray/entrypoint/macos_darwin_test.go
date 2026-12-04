@@ -1,0 +1,112 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/morzecrew/platform-images/shared/go/envconf"
+)
+
+// `scutil --dns` on macOS 26 with the temporary key in place, as CI's Mac
+// printed it.
+const scutilDNS = `DNS configuration
+
+resolver #1
+  nameserver[0] : 169.254.10.1
+  flags    : Supplemental, Request A records
+  reach    : 0x00000002 (Reachable)
+  order    : 101800
+
+resolver #2
+  nameserver[0] : 192.168.64.1
+  if_index : 7 (en0)
+  flags    : Request A records
+  reach    : 0x00020002 (Reachable,Directly Reachable Address)
+  order    : 200000
+`
+
+func TestFirstResolver(t *testing.T) {
+	if got := firstResolver(scutilDNS); got != "169.254.10.1" {
+		t.Fatalf("firstResolver = %q", got)
+	}
+	if got := firstResolver("DNS configuration\n\nresolver #1\n  domain   : local\n  options  : mdns\n\nresolver #2\n  nameserver[0] : 10.0.0.1\n"); got != "" {
+		t.Fatalf("a first resolver with no nameserver gave %q", got)
+	}
+	if got := firstResolver("No DNS configuration available\n"); got != "" {
+		t.Fatalf("no resolver gave %q", got)
+	}
+}
+
+func TestTunResolver(t *testing.T) {
+	cfg := func(docs ...any) []*envconf.Config {
+		var cs []*envconf.Config
+		for _, d := range docs {
+			cs = append(cs, &envconf.Config{Doc: d})
+		}
+		return cs
+	}
+	tun := func(gateway ...any) map[string]any {
+		s := map[string]any{"name": "utun9"}
+		if gateway != nil {
+			s["gateway"] = gateway
+		}
+		return map[string]any{"inbounds": []any{map[string]any{"protocol": "tun", "settings": s}}}
+	}
+	other := map[string]any{"inbounds": []any{map[string]any{"protocol": "socks"}}, "outbounds": []any{}}
+	for _, c := range []struct {
+		name    string
+		configs []*envconf.Config
+		want    string // "" for a refusal
+	}{
+		{"no gateway", cfg(other, tun()), "169.254.10.1"},
+		{"an IPv4 gateway after an IPv6 one", cfg(tun("fd00::1/64", "10.7.0.1/30", "10.8.0.1/30")), "10.7.0.1"},
+		{"only IPv6", cfg(tun("fd00::1/64")), ""},
+		{"not a prefix", cfg(tun("10.7.0.1")), ""},
+		{"no tun inbound", cfg(other), ""},
+		{"two", cfg(tun(), tun()), ""},
+	} {
+		got, err := tunResolver(c.configs)
+		if c.want == "" && err == nil {
+			t.Errorf("%s: %s, not a refusal", c.name, got)
+		}
+		if c.want != "" && (err != nil || got.String() != c.want) {
+			t.Errorf("%s: %s, %v; want %s", c.name, got, err, c.want)
+		}
+	}
+}
+
+// The image's own copy is linked for a file active/ lacks, and a pinned file
+// fetched later takes its place.
+func TestOwnGeodata(t *testing.T) {
+	old := ownGeo
+	ownGeo = t.TempDir()
+	t.Cleanup(func() { ownGeo = old })
+	geoDir = t.TempDir()
+	active := filepath.Join(geoDir, "active")
+	for _, d := range []string{ownGeo, active} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"geoip.dat", "geosite.dat"} {
+		if err := os.WriteFile(filepath.Join(ownGeo, n), []byte("own"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := linkOwnGeodata(active); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(geoDir, ".geoip.dat-1")
+	if err := os.WriteFile(tmp, []byte("pinned"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(&geoFile{name: "geoip.dat"}, tmp); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{"geoip.dat": "pinned", "geosite.dat": "own"} {
+		if b, err := os.ReadFile(filepath.Join(active, n)); err != nil || string(b) != want {
+			t.Errorf("active/%s: %q, %v; want %q", n, b, err, want)
+		}
+	}
+}

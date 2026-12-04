@@ -166,6 +166,9 @@ func start(extra []string) error {
 	if err := geodataSettings(src, run); err != nil {
 		return err
 	}
+	if err := ownGeodata(); err != nil {
+		return err
+	}
 	if len(geo) > 0 {
 		if err := geodataPrepare(); err != nil {
 			return err
@@ -201,6 +204,9 @@ func start(extra []string) error {
 		if err := gatewaySettings(); err != nil {
 			return err
 		}
+	}
+	if err := systemDNS(configs); err != nil {
+		return err
 	}
 	if len(subs) > 0 || geoWaiting() || gw.api != "" {
 		writeCaches()

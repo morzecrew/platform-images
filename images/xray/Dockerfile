@@ -18,15 +18,24 @@ ARG XRAY_COMMIT=676eaf66f8f05d4d558ee7a74b4736623d3feeb9
 ARG XRAY_IMAGE_DIGEST=sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.4
+# linux, or darwin for the files a native macOS service runs (README.md,
+# "On a Mac"): the last stage is the one this names.
+ARG TARGETOS
 
-FROM ghcr.io/xtls/xray-core:${XRAY_VERSION}@${XRAY_IMAGE_DIGEST} AS release
+# The build stages run on the builder's own platform and cross-compile for
+# the target's. A Linux image is built on a runner of its own platform, so
+# for it the two are the same; upstream's image has no darwin manifest, and
+# only its geodata is taken from it.
+FROM --platform=$BUILDPLATFORM ghcr.io/xtls/xray-core:${XRAY_VERSION}@${XRAY_IMAGE_DIGEST} AS release
 
 # The release's xray built from its tag's source as upstream builds its image
 # (.github/docker/Dockerfile there: these flags, on the Go of the day), with
 # patches/ applied to it and the modules it vendors. README.md says why.
-FROM golang:${GO_VERSION}-alpine AS xray
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS xray
 ARG XRAY_VERSION
 ARG XRAY_COMMIT
+ARG TARGETOS
+ARG TARGETARCH
 
 # The digest must be the version's too, or the geodata is another release's:
 # upstream's own binary says which release it is.
@@ -39,7 +48,7 @@ RUN --mount=type=bind,source=patches,target=/patches \
     apk add --no-cache patch >/dev/null \
     && go mod vendor \
     && for p in /patches/*.patch; do patch -p1 --no-backup-if-mismatch <"${p}" || exit 1; done \
-    && CGO_ENABLED=0 go build -o /out/xray -trimpath -buildvcs=false -gcflags="all=-l=4" -ldflags "-s -w -buildid=" ./main
+    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /out/xray -trimpath -buildvcs=false -gcflags="all=-l=4" -ldflags "-s -w -buildid=" ./main
 
 # Upstream's release with that xray in place of its own; its geodata stays.
 FROM release AS upstream
@@ -49,21 +58,24 @@ COPY --from=xray /out/xray /usr/local/bin/xray
 # shell: resolving the config's file references in sh would need jq as well.
 # Its generic half is shared/go, laid out where go.mod's replace expects it.
 # Both halves' tests run here, so an image whose helper fails them is not
-# built.
-FROM golang:${GO_VERSION}-alpine AS entrypoint
+# built. They run on the builder, so a darwin build runs Linux's; CI runs
+# darwin's on a Mac.
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS entrypoint
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /src/images/xray/entrypoint
 COPY --from=shared go/ /src/shared/go/
 COPY entrypoint/ ./
 RUN CGO_ENABLED=0 go test ./... github.com/morzecrew/platform-images/shared/go/... \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -buildid=" -o /out/xray-entrypoint . \
+    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -buildid=" -o /out/xray-entrypoint . \
     && mkdir -p /out/run/xray /out/run/gateway /out/var/lib/xray
 
 # Upstream's own base, but not upstream's image: its two VOLUMEs and the
 # placeholder configs under /usr/local/etc/xray, one of which sends the log to
 # a file, cannot be removed from a FROM. The base floats, so the weekly rebuild
 # brings its CA bundle and tzdata current; Xray and its geodata do not.
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot AS linux
 
 # No Multipath TCP on listeners: Go 1.24+ enables it by default, and on a
 # kernel without the October 2026 fix an IPv4 MPTCP listener can be taken
@@ -95,3 +107,13 @@ USER 65532:65532
 
 ENTRYPOINT ["/usr/local/bin/xray-entrypoint"]
 CMD ["run"]
+
+# The darwin manifest: the same three things at the same paths, and nothing
+# else, for a native service to unpack and run as root (README.md, "On a
+# Mac"). No user, ENV or entrypoint: the service sets its own.
+FROM scratch AS darwin
+COPY --from=upstream --chown=0:0 /usr/local/bin/xray /usr/local/bin/xray
+COPY --from=upstream --chown=0:0 /usr/local/share/xray/ /usr/local/share/xray/
+COPY --from=entrypoint --chown=0:0 /out/xray-entrypoint /usr/local/bin/xray-entrypoint
+
+FROM ${TARGETOS}

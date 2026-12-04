@@ -173,6 +173,35 @@ jobs:
             | python3 -c "import json,sys; print(json.load(sys.stdin)['target']['${TARGET}']['tags'][0])")"
           bash "${script}" "${ref}"
 
+      # xray's darwin manifest (images/xray/README.md, "On a Mac"), in the
+      # arm64 leg: cross-compiled, so any runner could build it, and here it is
+      # built beside the linux/arm64 image it mirrors, as publish.yaml builds
+      # it. Exported as files, the attestations beside them, and only
+      # max-mode provenance and an SPDX SBOM let it on to the Mac. The tarball
+      # keeps the modes an artifact's zip would drop.
+      - name: Build xray's darwin manifest
+        if: matrix.target == 'xray' && matrix.runner == 'ubuntu-24.04-arm'
+        run: |
+          set -euo pipefail
+          docker buildx bake --allow=fs.write=/tmp --set xray.platform=darwin/arm64 \
+            --set xray.output=type=local,dest=/tmp/xray-darwin xray
+          python3 - <<'EOF'
+          import json
+          p = json.load(open('/tmp/xray-darwin/provenance.json'))
+          assert 'buildConfig' in p['predicate']['buildDefinition']['internalParameters'], 'provenance is not mode=max'
+          assert json.load(open('/tmp/xray-darwin/sbom.spdx.json'))['predicate']['spdxVersion'].startswith('SPDX-'), 'no SPDX SBOM'
+          EOF
+          tar -C /tmp/xray-darwin -cf /tmp/xray-darwin.tar usr
+
+      - name: Hand xray's darwin manifest to the Mac
+        if: matrix.target == 'xray' && matrix.runner == 'ubuntu-24.04-arm'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xray-darwin-arm64
+          path: /tmp/xray-darwin.tar
+          if-no-files-found: error
+          retention-days: 1
+
       # The extension mechanism's build tests (S-0001/D-19). They cannot live
       # in smoke.sh, which gets one built image: two assert that a bad
       # PG_EXTENSIONS *fails the build*, and the third needs an image without
@@ -215,6 +244,45 @@ jobs:
           UV_BUILDER_REF="$(ref uv-builder)" DISTROLESS_REF="$(ref python-distroless)" \
             bash images/uv-builder/test-build-uv-app.sh
 
+  # The darwin manifest on the platform it is for: the entrypoint's tests,
+  # then the unpacked files themselves, as root on a disposable Mac whose
+  # routes and resolver smoke-darwin.sh takes over and checks are given back.
+  xray-darwin:
+    needs: bake
+    runs-on: macos-15
+    timeout-minutes: 20
+    name: xray (macos-15)
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: images/xray/entrypoint/go.mod
+          cache: false
+
+      - name: Test the entrypoint on darwin
+        working-directory: images/xray/entrypoint
+        run: CGO_ENABLED=0 go test ./... github.com/morzecrew/platform-images/shared/go/...
+
+      - name: Collect the darwin manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xray-darwin-arm64
+          path: ${{ runner.temp }}
+
+      - name: Smoke test
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir "${RUNNER_TEMP}/xray"
+          tar -C "${RUNNER_TEMP}/xray" -xf "${RUNNER_TEMP}/xray-darwin.tar"
+          sudo bash images/xray/smoke-darwin.sh "${RUNNER_TEMP}/xray"
+
   # The check the main ruleset requires, by the name it requires. A matrix leg
   # reports as "<target> (<runner>)", which no ruleset entry names, so this one
   # job stands for all of them and keeps its name when the matrix changes.
@@ -222,7 +290,7 @@ jobs:
   # passed, so without it a failed leg would read as green here. plan is named
   # too: when it fails, the legs are skipped, and skipped is not success.
   required:
-    needs: [plan, bake]
+    needs: [plan, bake, xray-darwin]
     if: always()
     runs-on: ubuntu-latest
     name: Bake Images (build only)
@@ -232,4 +300,5 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           BAKE: ${{ needs.bake.result }}
-        run: test "${PLAN}" = success && test "${BAKE}" = success
+          DARWIN: ${{ needs.xray-darwin.result }}
+        run: test "${PLAN}" = success && test "${BAKE}" = success && test "${DARWIN}" = success

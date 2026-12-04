@@ -181,6 +181,9 @@ func geodataPrepare() error {
 			fmt.Fprintf(os.Stderr, "geodata: %s: starting on %s, and fetching the pinned one once Xray runs\n", g.name, have)
 		}
 	}
+	if err := linkOwnGeodata(active); err != nil {
+		return hint(err)
+	}
 	return os.Setenv("XRAY_LOCATION_ASSET", active)
 }
 
@@ -193,7 +196,14 @@ func install(g *geoFile, tmp string) error {
 		return err
 	}
 	// Ready only once linked: an unlinked file is fetched and linked again.
-	if err := os.Symlink(p, filepath.Join(geoDir, "active", g.name)); err != nil && !errors.Is(err, fs.ErrExist) {
+	// Renamed over what active/ links there, which on a Mac is the image's
+	// own copy (macos_darwin.go).
+	link := filepath.Join(geoDir, "active", g.name)
+	_ = os.Remove(link + ".next")
+	if err := os.Symlink(p, link+".next"); err != nil {
+		return err
+	}
+	if err := os.Rename(link+".next", link); err != nil {
 		return err
 	}
 	g.ready = true
@@ -341,6 +351,9 @@ func geoTest(run string, extra []string, tmps map[*geoFile]string) error {
 		if err := os.Symlink(p, filepath.Join(stage, h.name)); err != nil {
 			return fmt.Errorf("XRAY_GEODATA_DIR is not writable (%v)", envconf.Cause(err))
 		}
+	}
+	if err := linkOwnGeodata(stage); err != nil {
+		return fmt.Errorf("XRAY_GEODATA_DIR is not writable (%v)", envconf.Cause(err))
 	}
 	_, err = testConfig(run, extra, running, "XRAY_LOCATION_ASSET="+stage)
 	return err
