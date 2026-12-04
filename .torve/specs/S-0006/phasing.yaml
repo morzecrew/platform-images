@@ -3,7 +3,7 @@ phasing:
   - phase: 1
     title: postgres offers hybrid groups
     intent: >-
-      In `images/postgres/rootfs/postgresql.conf`, set `ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'`
+      In `images/postgres/rootfs/postgresql.conf`, set `ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768/X25519:prime256v1'`
       beside the other baked defaults, with a comment citing S-0006/D-2, and leave
       `allowlist.conf` alone. In `images/postgres/smoke.sh`, add a section in a container
       of its own, as the other sections do. Write a throwaway P-256 self-signed key
@@ -11,22 +11,23 @@ phasing:
       `postgres` with mode 0600. Set `ssl_cert_file`, `ssl_key_file` and `ssl = on`
       with `ALTER SYSTEM` and `SELECT pg_reload_conf()`. Assert `SHOW ssl_groups` equals
       the baked value. Run `openssl s_client -connect 127.0.0.1:5432 -starttls postgres
-      -tls1_3 -groups X25519MLKEM768` in the container: its output must contain `Negotiated
-      TLS1.3 group: X25519MLKEM768`. Run it again with `-groups X25519`: its output
-      must contain `New, TLSv1.3, Cipher is`. Print `FAIL:` lines naming `ssl_groups`
+      -tls1_3` in the container three times. With `-groups X25519MLKEM768`, the output
+      must contain `Negotiated TLS1.3 group: X25519MLKEM768`. With `-groups X25519:X25519MLKEM768`,
+      it must contain the same line. With `-groups X25519`, it must contain `New, TLSv1.3,
+      Cipher is`. Print `FAIL:` lines naming `ssl_groups`
       on failure, then remove the container. Add a TLS section to `images/postgres/README.md`:
-      the baked `ssl_groups`, that it is inert until `ssl = on`, that a deployment's
+      the baked `ssl_groups` and what its `/` does, that it is inert until `ssl = on`, that a deployment's
       fragment overrides it, and a hybrid-only example list with the warning that
       it refuses classical clients. Settles D-2 and D-3.
     scope: [images/postgres/**]
     acceptance:
       - shellcheck -S error images/postgres/smoke.sh
       - >-
-        grep -qE "^ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'"
+        grep -qE "^ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768/X25519:prime256v1'"
         images/postgres/rootfs/postgresql.conf
       - >-
         sh -c '! grep -nE "^ssl_groups" images/postgres/rootfs/allowlist.conf'
-      - grep -q 'X25519MLKEM768' images/postgres/smoke.sh
+      - grep -q 'X25519:X25519MLKEM768' images/postgres/smoke.sh
       - grep -q 'ssl_groups' images/postgres/README.md
     character: routine
   - phase: 2
@@ -54,8 +55,9 @@ phasing:
     intent: >-
       Add `.github/scripts/crypto-census.py ROOTFS --target T --platform P --out FILE
       [--exceptions FILE]`, Python standard library only, as the `census` design entry
-      and D-5 describe. It parses Go build info itself, from the inline `\xff Go buildinf:`
-      format. It writes the `morze.crypto-capability.v1` JSON and exits 1 on a D-6
+      and D-5 describe. It parses Go build info itself at a 16-byte-aligned `\xff Go buildinf:`
+      magic: pointer size at byte 14, flags at byte 15, and, when `flags & 0x02`,
+      the version and module-info varint strings from byte 32. It writes the `morze.crypto-capability.v1` JSON and exits 1 on a D-6
       violation. Add `.github/scripts/crypto-exceptions.json`, holding the entries
       D-6 seeds, each with `target`, `path`, `reason` and `review_by` (ISO date). Add
       `.github/scripts/test-crypto-census.sh` in the style of `test-affected-targets.sh`.
@@ -68,8 +70,9 @@ phasing:
       and always uploads the report as `crypto-capabilities-${TARGET}-${{ matrix.runner
       }}` with `actions/upload-artifact`, pinned by SHA with its version in a comment.
       Remove the container by name in its own call. Add the "Post-quantum key exchange"
-      section to `/README.md` as D-1 and the `docs` section describe. Settles D-1, D-5,
-      D-6 and D-7.
+      section to `/README.md` as D-1 and the `docs` section describe. Waits on phase
+      2: `bake.yaml` changing makes the planner build every target, and acme-dns fails
+      the census until phase 2 lands. Settles D-1, D-5, D-6 and D-7.
     scope:
       - .github/scripts/crypto-census.py
       - .github/scripts/crypto-exceptions.json
@@ -84,6 +87,7 @@ phasing:
       - grep -q 'crypto-census.py' .github/workflows/bake.yaml
       - grep -q 'test-crypto-census.sh' .github/workflows/bake.yaml
       - grep -qi 'post-quantum key exchange' README.md
+    depends_on: [2]
     character: structural
   - phase: 4
     title: caddy's smoke test asserts a hybrid handshake

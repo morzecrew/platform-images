@@ -24,7 +24,7 @@ motivation: |-
 
   Measured at ea3ceef. The census read every ELF of all 19 published tags on linux/amd64 and linux/arm64. The handshakes ran on linux/amd64, in a throwaway internal Docker network, with OpenSSL 3.5.9 `s_client`/`s_server` from uv-builder as the independent peer:
 
-  - **postgres refuses hybrid.** Postgres 18 defaults `ssl_groups` to `X25519:prime256v1` (`postgres --describe-config`). The image links OpenSSL 3.5.9, but a client offering only X25519MLKEM768 gets `handshake failure`, and OpenSSL's default client is given X25519. With `ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'`, each hybrid group is negotiated when a client offers it, and X25519-only and P-256-only clients still connect.
+  - **postgres refuses hybrid.** Postgres 18 defaults `ssl_groups` to `X25519:prime256v1` (`postgres --describe-config`). The image links OpenSSL 3.5.9, but a client offering only X25519MLKEM768 gets `handshake failure`, and OpenSSL's default client is given X25519. With `ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768/X25519:prime256v1'`, each hybrid group is negotiated when a client offers it, and X25519-only and P-256-only clients still connect. The `/` matters: with the five groups in one list, a client that lists X25519MLKEM768 but sends a key share only for X25519 was given X25519. With the hybrids in their own first tuple, the server answered that client with a HelloRetryRequest and negotiated X25519MLKEM768. OpenSSL 3.5's own default list has the same shape.
   - **acme-dns builds with hybrid off.** We build it with Go 1.27.4, but `go version -m` shows `DefaultGODEBUG=...tlsmlkem=0,tlssecpmlkem=0,tlssha1=1...`. Upstream's `go.mod` declares an old `go` line, and Go keeps that release's defaults for its main module. Its HTTPS API and its ACME client therefore offer only classical groups.
   - **pgbouncer negotiates hybrid but cannot require it.** With the defaults, its client leg negotiated X25519MLKEM768, and its server leg reached a hybrid-only Postgres with `verify-full`. Setting `client_tls_ecdhcurve = X25519MLKEM768` stops 1.26.1 at startup with `invalid client_tls_ecdhecurve`.
   - **Caddy offers X25519MLKEM768 only.** Caddy 2.11.9 is built with Go 1.27.4 and no TLS GODEBUG override. A client offering only SecP256r1MLKEM768 or only SecP384r1MLKEM1024 is refused, because Caddy sets its own curve list. Valkey refuses the same two groups: it leaves OpenSSL 3.5's default list in place, and that list holds no other hybrid.
@@ -43,7 +43,7 @@ current_state: |-
 goals: |-
   - Every server this repository configures (postgres, acme-dns) offers X25519MLKEM768 by default, and still accepts a client that offers only classical groups. mihomo's standard-library TLS offers it too.
   - Each bake leg writes one JSON report per target and runner, naming each binary's TLS stack as read from the image.
-  - A Go binary whose default turns hybrid key exchange off fails its bake leg, unless an exception names it, says why, and has not passed its review date.
+  - A Go binary whose default turns X25519MLKEM768 off fails its bake leg, unless an exception names it, says why, and has not passed its review date.
   - caddy's and pgbouncer's smoke tests fail if their defaults stop negotiating X25519MLKEM768.
   - The READMEs say what each image offers, what it refuses and what it cannot require.
 non_goals: |-
@@ -64,7 +64,7 @@ design:
       | 5 | `images/pgbouncer/` | D-9 |
       | 6 | `images/mihomo/` | D-10 |
 
-      The phases share no file, and none waits on another. `bake-smoke` judges phases 1, 2, 4, 5 and 6 by building the touched target and running its smoke test. Phase 3's census reads every target only in the pull request's own bake run, so its acceptance is its fixture test.
+      The phases share no file. Phase 3 waits on phase 2: a change to `bake.yaml` makes the planner build every target, and until acme-dns is built with hybrid on, the census fails its legs. No other phase waits on another. `bake-smoke` judges phases 1, 2, 4, 5 and 6 by building the touched target and running its smoke test. Phase 3's census reads every target only in the pull request's own bake run, so its acceptance is its fixture test.
   - key: what-offered-means
     md: |-
       The README vocabulary separates four states for each protocol leg, as the proposal asks:
@@ -80,13 +80,15 @@ design:
       `postgresql.conf` gains, beside the other baked defaults:
 
       ```ini
-      # S-0006/D-2: hybrid ML-KEM groups first, classical fallback kept. Inert until ssl = on.
-      ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768:X25519:prime256v1'
+      # S-0006/D-2: hybrid ML-KEM groups in their own first tuple, classical after the '/'. Inert until ssl = on.
+      ssl_groups = 'X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768/X25519:prime256v1'
       ```
+
+      OpenSSL reads `/` as a tuple boundary (`SSL_CTX_set1_groups_list`). Within a tuple, the server prefers a group the client already sent a key share for. Across tuples, it prefers the earlier tuple even at the cost of a HelloRetryRequest. A client that lists any hybrid group therefore gets one: in one round trip if it sent that group's share, which OpenSSL, Go and the JDK do by default, and in two otherwise. A client that lists no hybrid group gets X25519 or P-256 with no retry.
 
       The key stays out of `allowlist.conf`, as `ssl` itself does: a deployment that turns TLS on already writes a fragment, and can name its own `ssl_groups` there.
 
-      The smoke test turns TLS on in a container of its own, as its other sections each run one. It writes a throwaway self-signed key and certificate with the image's own `openssl`, sets `ssl_cert_file`, `ssl_key_file` and `ssl` through `ALTER SYSTEM`, and reloads, since all three are `sighup` keys. It then runs `openssl s_client -starttls postgres -tls1_3` in the container, once with `-groups X25519MLKEM768` and once with `-groups X25519`. The first must print `Negotiated TLS1.3 group: X25519MLKEM768` and the second must complete a handshake. Then it removes the container.
+      The smoke test turns TLS on in a container of its own, as its other sections each run one. It writes a throwaway self-signed key and certificate with the image's own `openssl`, sets `ssl_cert_file`, `ssl_key_file` and `ssl` through `ALTER SYSTEM`, and reloads, since all three are `sighup` keys. It then runs `openssl s_client -starttls postgres -tls1_3` in the container three times. With `-groups X25519MLKEM768`, it must print `Negotiated TLS1.3 group: X25519MLKEM768`. With `-groups X25519:X25519MLKEM768`, which sends only an X25519 key share, it must also print `Negotiated TLS1.3 group: X25519MLKEM768`; that case fails if the `/` is lost. With `-groups X25519`, it must complete a handshake. Then it removes the container.
   - key: acme-dns
     md: |-
       In the build stage, after the patches and before `go build`:
@@ -126,7 +128,7 @@ design:
         "image_id": "<podman image id>",
         "go": [{"path": "/usr/local/bin/acme-dns", "go": "go1.27.4",
                 "main": "github.com/joohoi/acme-dns", "tls_godebug": {"tlsmlkem": "1", "tlssecpmlkem": "1"},
-                "hybrid_kex_default": "on"}],
+                "hybrid_kex_default": "on", "secp_hybrids_default": "on"}],
         "tls_libraries": [{"path": "/usr/lib/libcrypto.so.3", "banner": "OpenSSL 3.5.9"}],
         "ssl_linkers": ["/usr/sbin/openvpn"],
         "rust_tls_crates": {"/usr/bin/rustfs": ["rustls-0.23.46", "aws-lc-rs-1.19.0"]},
@@ -135,13 +137,26 @@ design:
       }
       ```
 
-      The script finds Go binaries by parsing build info itself. Every binary here is Go 1.18+, which writes it inline: the `\xff Go buildinf:` header, a flags byte with bit 2 set, then two varint-prefixed strings, the version and the module info. `hybrid_kex_default` is `off` when `DefaultGODEBUG` names `tlsmlkem=0` or `tlssecpmlkem=0`, `on` otherwise, and `unknown` when the build info cannot be read.
+      The script finds Go binaries by parsing build info itself, as `debug/buildinfo` lays it out. The blob starts at a 16-byte-aligned offset with a 32-byte header:
+      - bytes 0–13: the magic `\xff Go buildinf:`;
+      - byte 14: the pointer size;
+      - byte 15: the flags;
+      - bytes 16–31: two pointers, used only by the pre-1.18 format.
+
+      When `flags & 0x02` is `0x02`, the inline format every Go 1.18+ binary writes, two varint-length-prefixed strings follow from offset 32: the version, then the module info, which `go version -m` prints. A magic at an unaligned offset, a header shorter than 32 bytes, the pointer format or a string running past the end of the file leaves the binary's facts `unknown`.
+
+      Go enables X25519MLKEM768 by default unless `tlsmlkem=0`, and SecP256r1MLKEM768 and SecP384r1MLKEM1024 unless `tlsmlkem=0` or `tlssecpmlkem=0` (`crypto/tls.defaultCurveEnabled`). The report keeps the two apart:
+      - `hybrid_kex_default`, the baseline group D-1 names, is `off` when `DefaultGODEBUG` has `tlsmlkem=0`;
+      - `secp_hybrids_default` is `off` when it has either key;
+      - both are `on` otherwise, and `unknown` when the build info cannot be read.
+
+      D-6's rule reads only the first. acme-dns's build (D-4) and mihomo's environment (D-10) turn on all three groups, which is a stronger requirement each states for itself.
 
       OpenSSL and LibreSSL are named by their `OPENSSL_VERSION_TEXT` banner, and Rust crates by the registry paths their panic strings carry. The script records no verdict about quantum safety. `policy` holds only D-6's rule.
 
       In bake.yaml, a step after the Podman load and before the smoke test does three things: `podman create` the target's first tag, `podman export` it into `${RUNNER_TEMP}`, and run the census. It uploads the JSON with `actions/upload-artifact`, pinned by SHA as the workflow's other actions are, under the name `crypto-capabilities-<target>-<runner>`. Because the census runs before the smoke step, a policy violation fails the leg before the smoke test starts. The report describes the image the smoke test then runs, as built in this job. It is bound to that image's ID, not to a pushed digest.
 tests: |-
-  - `.github/scripts/test-crypto-census.sh` builds a fixture rootfs from synthetic files and checks the census against it. The fixtures are an ELF-magic file carrying an inline Go build-info blob, one with `tlsmlkem=0` and one without, plus a file carrying an OpenSSL banner, a file carrying a rustls registry path and a JDK `release` file. The test asserts the JSON fields, and the exit codes for: a violation, an exception that names the binary, an exception past its review date, and a binary whose build info is truncated (`unknown`, not `on`). It runs in bake.yaml's plan job beside the other script tests.
+  - `.github/scripts/test-crypto-census.sh` builds a fixture rootfs from synthetic files and checks the census against it. Each Go fixture is an ELF-magic file whose build-info blob is laid out as `debug/buildinfo` reads it: aligned magic, pointer size at 14, flags `0x02` at 15, and varint strings from 32. There are four of them: `tlsmlkem=0`, `tlssecpmlkem=0` alone, neither key, and a blob truncated inside its module string. Beside them sit a file holding the magic only at an unaligned offset, a file carrying an OpenSSL banner, a file carrying a rustls registry path and a JDK `release` file. The test asserts the JSON fields and the exit codes. `tlssecpmlkem=0` alone gives `hybrid_kex_default: on`, `secp_hybrids_default: off` and no violation. `tlsmlkem=0` gives a violation, unless an exception names the binary and its date has not passed. The truncated blob and the unaligned magic give `unknown`, never `on`. It runs in bake.yaml's plan job beside the other script tests.
   - postgres's smoke test asserts a hybrid-only and a classical-only handshake against the image's default `ssl_groups`.
   - acme-dns's build fails on a binary whose `DefaultGODEBUG` turns hybrid off, so `bake-smoke`'s build is its test.
   - caddy's and pgbouncer's smoke tests assert a hybrid-only handshake against their defaults.
