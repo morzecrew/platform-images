@@ -113,6 +113,15 @@ expect_in "the entrypoint is the helper, run by default" "${cfg}" "entrypoint=[/
 expect_in "no VOLUME from upstream" "${cfg}" "volumes=map[]"
 expect_in "no baked HEALTHCHECK" "${cfg}" "healthcheck=<nil>"
 expect_in "SAFE_PATHS defaults to /run/secrets" "${cfg}" "SAFE_PATHS=/run/secrets"
+# S-0006/D-10: the binary's own build turns hybrid key exchange off, and the
+# image's GODEBUG is what turns it back on, so each key is asserted by name.
+godebug="$(printf '%s\n' "${cfg}" | tr ' []' '\n\n\n' | sed -n 's/^GODEBUG=//p')"
+for key in multipathtcp=0 tlsmlkem=1 tlssecpmlkem=1; do
+	case ",${godebug}," in
+	*",${key},"*) echo "ok: GODEBUG carries ${key}" ;;
+	*) fail "GODEBUG is '${godebug}', missing ${key}" ;;
+	esac
+done
 
 "${ENGINE}" create --name "${CTR}" "${IMAGE}" >/dev/null
 files="$("${ENGINE}" export "${CTR}" | tar -tvf -)"
