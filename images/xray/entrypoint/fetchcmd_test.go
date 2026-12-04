@@ -38,12 +38,14 @@ func fetchProxy(t *testing.T) (string, *atomic.Int32) {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		c, _, err := w.(http.Hijacker).Hijack()
+		// The client's first bytes can already sit in rw: once the 200 is out,
+		// the server's background read can take one before the hijack.
+		c, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			up.Close()
 			return
 		}
-		go func() { _, _ = io.Copy(up, c); up.Close() }()
+		go func() { _, _ = io.Copy(up, rw); up.Close() }()
 		_, _ = io.Copy(c, up)
 		c.Close()
 	}))
