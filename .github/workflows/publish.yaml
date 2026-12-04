@@ -226,6 +226,96 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # xray's darwin manifest (images/xray/README.md, "On a Mac"), the
+      # gate's first pass in the arm64 leg, as bake.yaml builds it: pushed by
+      # digest, then pulled back by that digest and unpacked for the Mac job
+      # below, which is its smoke test. The tarball keeps the modes an
+      # artifact's zip would drop.
+      - name: Build xray's darwin manifest
+        if: matrix.target == 'xray' && matrix.platform.arch == 'arm64'
+        env:
+          GIT_REVISION: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export BUILD_DATE
+          nocache=""
+          if [ "${EVENT}" = "schedule" ]; then nocache="--no-cache"; fi
+          repo="$(docker buildx bake --print xray | python3 -c \
+            "import json,sys; print(json.load(sys.stdin)['target']['xray']['tags'][0].rsplit(':', 1)[0])")"
+          docker buildx bake ${nocache} \
+            --set xray.platform=darwin/arm64 \
+            --set xray.tags= \
+            --set "xray.output=type=registry,name=${repo},push-by-digest=true,name-canonical=true" \
+            --metadata-file /tmp/meta-darwin.json xray
+          digest="$(python3 -c "import json; print(json.load(open('/tmp/meta-darwin.json'))['xray']['containerimage.digest'])")"
+          echo "xray: ${repo}@${digest} (darwin/arm64)"
+          # BuildKit unpacks the manifest the digest names, every blob
+          # checked against its digest, as a build of it alone.
+          for attempt in 1 2 3 4 5; do
+            echo "FROM ${repo}@${digest}" | docker buildx build --platform darwin/arm64 \
+              --provenance=false --sbom=false --output type=local,dest=/tmp/xray-darwin/root - && break
+            [ "${attempt}" -lt 5 ] || exit 1
+            sleep "$((attempt * 5))"
+          done
+          mkdir -p /tmp/xray-darwin/digest
+          tar -C /tmp/xray-darwin/root -cf /tmp/xray-darwin/xray-darwin.tar usr
+          printf '%s' "${digest}" >/tmp/xray-darwin/digest/xray
+
+      - name: Hand xray's darwin manifest to the Mac
+        if: matrix.target == 'xray' && matrix.platform.arch == 'arm64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xray-darwin-arm64
+          path: |
+            /tmp/xray-darwin/xray-darwin.tar
+            /tmp/xray-darwin/digest/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The darwin manifest's smoke test, on a Mac: the files pulled back by
+  # digest above, run as smoke-darwin.sh runs them. Only then does promote
+  # see the digest.
+  #
+  # Only when the plan lists xray: the manifest comes from xray's arm64 leg.
+  darwin:
+    needs: [plan, build]
+    if: contains(fromJSON(needs.plan.outputs.targets), 'xray')
+    runs-on: macos-26
+    timeout-minutes: 15
+    name: xray (darwin/arm64)
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Collect the darwin manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xray-darwin-arm64
+          path: ${{ runner.temp }}/darwin
+
+      - name: Smoke test
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir "${RUNNER_TEMP}/xray"
+          tar -C "${RUNNER_TEMP}/xray" -xf "${RUNNER_TEMP}/darwin/xray-darwin.tar"
+          sudo bash images/xray/smoke-darwin.sh "${RUNNER_TEMP}/xray"
+          mkdir -p "${RUNNER_TEMP}/digests/darwin-arm64"
+          cp "${RUNNER_TEMP}/darwin/digest/xray" "${RUNNER_TEMP}/digests/darwin-arm64/xray"
+
+      - name: Hand the tested digest to promote
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-darwin-arm64-xray
+          path: ${{ runner.temp }}/digests/
+          if-no-files-found: error
+          retention-days: 1
+
   # The third pass. imagetools create joins each target's per-platform digests
   # into one index and points the tags at it. It does not rebuild: the index is
   # new, but every platform manifest and attestation in it is the one a leg
@@ -234,7 +324,13 @@ jobs:
   # Promotion is its own job rather than per-leg or per-target, so one image
   # failing its smoke test on either platform cannot leave anything published.
   promote:
-    needs: [plan, build]
+    needs: [plan, build, darwin]
+    # darwin is skipped when the plan has no xray, and a skipped need would
+    # skip promote too. The legs, and the Mac when it ran, must have passed.
+    if: >-
+      !cancelled() && needs.build.result == 'success'
+      && (needs.darwin.result == 'success'
+          || (needs.darwin.result == 'skipped' && !contains(fromJSON(needs.plan.outputs.targets), 'xray')))
     runs-on: ubuntu-latest
     name: Promote
     outputs:
@@ -287,15 +383,16 @@ jobs:
           # still yields one per platform. Only max records `buildConfig`.
           #
           # The dry run then prints the index that would be pushed. It must hold
-          # both platforms, and each attestation must reference one of them, so
-          # a merge cannot drop a platform or pair an attestation with the
-          # wrong image.
+          # both platforms, and xray darwin/arm64 too, and each attestation must
+          # reference one of them, so a merge cannot drop a platform or pair an
+          # attestation with the wrong image.
           declare -A SOURCES
           for t in ${targets}; do
             repo="$(printf '%s' "${plan}" | python3 -c \
               "import json,sys; print(json.load(sys.stdin)['target']['${t}']['tags'][0].rsplit(':', 1)[0])")"
             refs=()
             for leg in /tmp/digests/*/; do
+              [ -f "${leg}${t}" ] || continue
               ref="${repo}@$(cat "${leg}${t}")"
               refs+=("${ref}")
               docker buildx imagetools inspect "${ref}" \
@@ -312,8 +409,9 @@ jobs:
           m = json.load(sys.stdin)['manifests']
           att = [x for x in m if x.get('annotations', {}).get('vnd.docker.reference.type') == 'attestation-manifest']
           img = [x for x in m if x not in att]
-          plats = sorted(x['platform']['architecture'] for x in img)
-          assert plats == ['amd64', 'arm64'], '${t}: platforms %s' % plats
+          plats = sorted(x['platform']['os'] + '/' + x['platform']['architecture'] for x in img)
+          want = sorted(['linux/amd64', 'linux/arm64'] + (['darwin/arm64'] if '${t}' == 'xray' else []))
+          assert plats == want, '${t}: platforms %s' % plats
           refd = sorted(x['annotations']['vnd.docker.reference.digest'] for x in att)
           assert refd == sorted(x['digest'] for x in img), '${t}: attestations reference %s, not one per platform' % refd
           "
