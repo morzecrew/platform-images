@@ -13,7 +13,7 @@ cleanup() {
 	# none of the others and still exits 0, which left 18080 bound for the
 	# handoff test that follows in CI.
 	local ctr
-	for ctr in "${CTR}" "${CTR}-refuse"; do
+	for ctr in "${CTR}" "${CTR}-refuse" "${CTR}-tls"; do
 		"${ENGINE}" rm -f "${ctr}" >/dev/null 2>&1 || true
 	done
 	rm -rf "${WORK}"
@@ -543,5 +543,47 @@ echo "capabilities: it serves as root with every capability dropped and no new p
 "${ENGINE}" run --rm --entrypoint sh "${IMAGE}" -c 'caddy fmt /etc/caddy/Caddyfile | cmp -s - /etc/caddy/Caddyfile' ||
 	{ echo "FAIL: /etc/caddy/Caddyfile is not as caddy fmt writes it"; exit 1; }
 echo "format: the baked Caddyfile is as caddy fmt writes it"
+
+# --- 18. HTTPS negotiates hybrid key exchange by default (S-0006/D-8) ---------
+
+# Caddy sets its own curve list, so its Go version alone does not say what it
+# offers: a handshake does. The image has no openssl, so the certificate and
+# the client come from postgres:18, which pgbouncer's smoke test already pulls;
+# the client shares caddy's network namespace and needs no published port.
+# `z`, not `Z`: one container writes the directory and another reads it.
+mkdir -p "${WORK}/tls"
+"${ENGINE}" run --rm -v "${WORK}/tls:/tls:z" --entrypoint sh postgres:18 -c \
+	'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+		-subj /CN=smoke.test -addext subjectAltName=DNS:smoke.test \
+		-keyout /tls/key.pem -out /tls/cert.pem 2>/dev/null &&
+	chmod 0644 /tls/key.pem /tls/cert.pem'
+printf '{\n\tadmin off\n\tskip_install_trust\n\tauto_https disable_redirects\n}\n\nhttps://smoke.test:8443 {\n\ttls /etc/smoke/cert.pem /etc/smoke/key.pem\n\trespond "ok"\n}\n' \
+	>"${WORK}/tls/Caddyfile"
+"${ENGINE}" rm -f "${CTR}" >/dev/null 2>&1 || true
+"${ENGINE}" run -d --name "${CTR}" -v "${WORK}/tls:/etc/smoke:ro,z" \
+	-e XDG_DATA_HOME=/tmp -e XDG_CONFIG_HOME=/tmp --entrypoint caddy "${IMAGE}" \
+	run --config /etc/smoke/Caddyfile --adapter caddyfile >/dev/null
+hybrid() {
+	"${ENGINE}" rm -f "${CTR}-tls" >/dev/null 2>&1 || true
+	"${ENGINE}" run --rm --name "${CTR}-tls" --network "container:${CTR}" --entrypoint sh postgres:18 -c \
+		'echo Q | timeout 10 openssl s_client -connect 127.0.0.1:8443 -servername smoke.test \
+			-tls1_3 -groups X25519MLKEM768 2>&1' || true
+}
+for _ in $(seq 1 30); do
+	got="$(hybrid)"
+	case "${got}" in *"New, TLSv1.3"* | *"alert"*) break ;; esac
+	sleep 1
+done
+case "${got}" in
+*"Negotiated TLS1.3 group: X25519MLKEM768"*)
+	echo "tls: a client offering only X25519MLKEM768 negotiates it" ;;
+*)
+	echo "FAIL: a client offering only X25519MLKEM768 did not negotiate it with caddy"
+	printf '%s\n' "${got}" | tail -10
+	logs_of | tail -10
+	exit 1
+	;;
+esac
+"${ENGINE}" rm -f "${CTR}" >/dev/null
 
 echo "PASS: caddy"
