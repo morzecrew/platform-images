@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Static crypto census of one exported image rootfs. See S-0006/D-5 and D-6.
+
+Reads files and runs none of them. Writes one `morze.crypto-capability.v1`
+JSON document: each Go binary's TLS defaults as its build info records them,
+the OpenSSL and LibreSSL banners each ELF carries, which ELFs link libssl or
+libcrypto, the Rust TLS crates each names, and the JDK `release` file. It
+states facts, never a verdict about quantum safety.
+
+Exits 1 when D-6's policy finds a violation: a Go binary whose default turns
+X25519MLKEM768 off and that no current exception names, or an exception for
+this target past its review date. Exits 2 on a bad argument or exceptions file.
+
+usage: crypto-census.py ROOTFS --target T --platform P --out FILE
+                        [--exceptions FILE] [--image-id ID]
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import stat
+import struct
+import sys
+
+GO_MAGIC = b"\xff Go buildinf:"
+OPENSSL = re.compile(rb"OpenSSL (\d+\.\d+\.\d+[a-z]?)(?:[-+][\w.]+)? +\d{1,2} [A-Z][a-z]{2} \d{4}")
+LIBRESSL = re.compile(rb"LibreSSL (\d+\.\d+\.\d+)\x00")
+CRATE = re.compile(
+    rb"(?:index\.crates\.io|github\.com)-[0-9a-f]{16}/"
+    rb"((?:rustls|rustls-webpki|rustls-post-quantum|aws-lc-rs|aws-lc-sys|aws-lc-fips-sys"
+    rb"|ring|openssl|openssl-sys|native-tls|boring|boring-sys|s2n-tls)-\d+\.\d+\.\d+(?:-[\w.]+)?)/"
+)
+SSL_LIBRARY = re.compile(r"lib(ssl|crypto)\.so")
+
+
+def uvarint(data, pos):
+    """encoding/binary.Uvarint: (value, next position), or (None, pos)."""
+    value = shift = 0
+    while pos < len(data) and shift < 64:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value, pos
+        shift += 7
+    return None, pos
+
+
+def go_buildinfo(data):
+    """Go's build info, laid out as debug/buildinfo reads it: None when the
+    file carries no magic, {} when it does but the info cannot be read, else
+    {"go": version, "modinfo": text}.
+
+    The 32-byte header sits at a 16-byte-aligned offset: the magic, the
+    pointer size at byte 14 and the flags at 15. With flags & 0x02, the inline
+    format every Go 1.18+ binary writes, the version and the module info follow
+    from byte 32 as varint-prefixed strings, the module info wrapped in two
+    16-byte sentinels."""
+    i = data.find(GO_MAGIC)
+    if i < 0:
+        return None
+    while i >= 0 and i % 16:
+        i = data.find(GO_MAGIC, i + 1)
+    if i < 0 or len(data) - i < 32 or not data[i + 15] & 0x02:
+        return {}
+    pos, fields = i + 32, []
+    for _ in range(2):
+        size, pos = uvarint(data, pos)
+        if size is None or pos + size > len(data):
+            return {}
+        fields.append(data[pos : pos + size])
+        pos += size
+    version, modinfo = fields
+    if len(modinfo) < 33 or modinfo[-17:-16] != b"\n":
+        return {}
+    return {"go": version.decode("utf-8", "replace"), "modinfo": modinfo[16:-16].decode("utf-8", "replace")}
+
+
+def go_facts(path, info):
+    """One Go binary's record. X25519MLKEM768 is on by default from Go 1.24
+    unless DefaultGODEBUG has tlsmlkem=0; SecP256r1MLKEM768 and
+    SecP384r1MLKEM1024 from Go 1.26 unless it has tlsmlkem=0 or
+    tlssecpmlkem=0 (crypto/tls.defaultCurveEnabled)."""
+    record = {"path": path, "go": None, "main": None, "tls_godebug": None,
+              "hybrid_kex_default": "unknown", "secp_hybrids_default": "unknown"}
+    if not info:
+        return record
+    godebug = {}
+    for line in info["modinfo"].splitlines():
+        field = line.split("\t")
+        if field[0] == "path" and len(field) > 1:
+            record["main"] = field[1]
+        elif field[0] == "build" and len(field) > 1 and field[1].startswith("DefaultGODEBUG="):
+            pairs = field[1].removeprefix("DefaultGODEBUG=").split(",")
+            godebug = {k: v for k, _, v in (pair.partition("=") for pair in pairs if pair)}
+    record["go"] = info["go"]
+    record["tls_godebug"] = {k: v for k, v in sorted(godebug.items()) if k.startswith(("tls", "x509"))}
+    minor = re.search(r"\bgo1\.(\d+)", info["go"])
+    if minor is None:
+        return record
+    minor = int(minor.group(1))
+    mlkem_off = godebug.get("tlsmlkem") == "0"
+    record["hybrid_kex_default"] = "off" if minor < 24 or mlkem_off else "on"
+    secp_off = minor < 26 or mlkem_off or godebug.get("tlssecpmlkem") == "0"
+    record["secp_hybrids_default"] = "off" if secp_off else "on"
+    return record
+
+
+def needed(data):
+    """An ELF's DT_NEEDED names, read from its section headers; [] when it
+    has none or they cannot be read."""
+    try:
+        if data[4] not in (1, 2) or data[5] not in (1, 2):
+            return []
+        e = "<" if data[5] == 1 else ">"
+        if data[4] == 2:
+            (shoff,) = struct.unpack_from(e + "Q", data, 0x28)
+            shentsize, shnum = struct.unpack_from(e + "HH", data, 0x3A)
+            header, entry = e + "IIQQQQIIQQ", e + "qQ"
+        else:
+            (shoff,) = struct.unpack_from(e + "I", data, 0x20)
+            shentsize, shnum = struct.unpack_from(e + "HH", data, 0x2E)
+            header, entry = e + "IIIIIIIIII", e + "iI"
+        sections = [struct.unpack_from(header, data, shoff + n * shentsize) for n in range(shnum)]
+        names = []
+        for section in sections:
+            if section[1] != 6:  # SHT_DYNAMIC
+                continue
+            strtab = sections[section[6]][4]
+            for off in range(section[4], section[4] + section[5], struct.calcsize(entry)):
+                tag, value = struct.unpack_from(entry, data, off)
+                if tag == 0:
+                    break
+                if tag == 1:  # DT_NEEDED
+                    start = strtab + value
+                    names.append(data[start : data.index(b"\x00", start)].decode("ascii", "replace"))
+        return names
+    except (struct.error, IndexError, ValueError):
+        return []
+
+
+def census(root):
+    report = {"go": [], "tls_libraries": [], "ssl_linkers": [], "rust_tls_crates": {}, "java": None, "unreadable": []}
+    for directory, dirs, files in os.walk(root):
+        dirs.sort()
+        for name in sorted(files):
+            full = os.path.join(directory, name)
+            path = "/" + os.path.relpath(full, root)
+            try:
+                if not stat.S_ISREG(os.lstat(full).st_mode):
+                    continue
+                with open(full, "rb") as f:
+                    head = f.read(4)
+                    if head == b"\x7fELF":
+                        data = head + f.read()
+                    elif name == "release" and report["java"] is None:
+                        text = (head + f.read(65536)).decode("utf-8", "replace")
+                        fields = {k: v for k, _, v in (line.partition("=") for line in text.splitlines())}
+                        if "JAVA_VERSION" in fields:
+                            report["java"] = {"path": path} | {
+                                k: v.strip('"') for k, v in fields.items()
+                                if k in ("JAVA_VERSION", "JAVA_RUNTIME_VERSION", "IMPLEMENTOR")}
+                        continue
+                    else:
+                        continue
+            except OSError:
+                report["unreadable"].append(path)
+                continue
+            info = go_buildinfo(data)
+            if info is not None:
+                report["go"].append(go_facts(path, info))
+            banners = {"OpenSSL " + m.decode() for m in OPENSSL.findall(data)}
+            banners |= {"LibreSSL " + m.decode() for m in LIBRESSL.findall(data)}
+            report["tls_libraries"] += [{"path": path, "banner": b} for b in sorted(banners)]
+            if any(SSL_LIBRARY.match(lib) for lib in needed(data)):
+                report["ssl_linkers"].append(path)
+            crates = sorted({m.decode() for m in CRATE.findall(data)})
+            if crates:
+                report["rust_tls_crates"][path] = crates
+    return report
+
+
+def load_exceptions(path):
+    with open(path) as f:
+        exceptions = json.load(f)["exceptions"]
+    for e in exceptions:
+        missing = {"target", "path", "reason", "review_by"} - e.keys()
+        if missing:
+            raise ValueError(f"an exception lacks {sorted(missing)}: {e}")
+        e["review_by"] = datetime.date.fromisoformat(e["review_by"])
+    return exceptions
+
+
+def policy(target, go, exceptions, today):
+    """S-0006/D-6. Only hybrid_kex_default is read: `unknown` is not `off`."""
+    mine = [e for e in exceptions if e["target"] == target]
+    violations = [{"path": e["path"], "reason": f"its exception's review date {e['review_by']} has passed"}
+                  for e in mine if e["review_by"] < today]
+    applied = []
+    for g in go:
+        if g["hybrid_kex_default"] != "off":
+            continue
+        named = [e for e in mine if e["path"] == g["path"]]
+        if not named:
+            violations.append({"path": g["path"], "reason": "its DefaultGODEBUG turns X25519MLKEM768 off, and no exception names it"})
+        elif named[0]["review_by"] >= today:
+            applied.append({"path": g["path"], "reason": named[0]["reason"], "review_by": named[0]["review_by"].isoformat()})
+    return {"violations": violations, "exceptions_applied": applied}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Static crypto census of one exported image rootfs.")
+    parser.add_argument("rootfs")
+    parser.add_argument("--target", required=True)
+    parser.add_argument("--platform", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--exceptions")
+    parser.add_argument("--image-id")
+    args = parser.parse_args()
+    if not os.path.isdir(args.rootfs):
+        parser.error(f"{args.rootfs} is not a directory")
+    try:
+        exceptions = load_exceptions(args.exceptions) if args.exceptions else []
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(f"--exceptions {args.exceptions}: {error}")
+
+    facts = census(args.rootfs)
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    report = {"schema": "morze.crypto-capability.v1", "target": args.target, "platform": args.platform,
+              "source_commit": os.environ.get("GITHUB_SHA"), "image_id": args.image_id}
+    report |= facts
+    report["policy"] = policy(args.target, facts["go"], exceptions, today)
+    with open(args.out, "w") as f:
+        json.dump(report, f, indent=2)
+        f.write("\n")
+
+    for g in facts["go"]:
+        print(f"go: {g['path']} {g['go'] or '?'} hybrid_kex_default={g['hybrid_kex_default']}"
+              f" secp_hybrids_default={g['secp_hybrids_default']}")
+    for e in report["policy"]["exceptions_applied"]:
+        print(f"excepted: {e['path']} until {e['review_by']}: {e['reason']}")
+    for v in report["policy"]["violations"]:
+        print(f"FAIL: S-0006/D-6: {args.target} {v['path']}: {v['reason']}")
+    return 1 if report["policy"]["violations"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

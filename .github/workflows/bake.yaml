@@ -68,6 +68,11 @@ jobs:
       - name: Test the affected-target planner
         run: bash .github/scripts/test-affected-targets.sh
 
+      # S-0006/D-5 and D-6: every leg below runs the census on its image, so
+      # the reader and its policy are tested before any leg relies on them.
+      - name: Test the crypto census
+        run: bash .github/scripts/test-crypto-census.sh
+
       # Driven by targets, not by directories. Iterating images/*/smoke.sh tests
       # one image per directory, which silently skips any target sharing a
       # directory with another -- every postgres extension variant. A target's
@@ -182,6 +187,44 @@ jobs:
             rm -f "/tmp/img-${t}.tar"
           done
           podman images
+
+      # S-0006/D-7: what each binary's TLS stack is, read from the filesystem
+      # of the image the smoke test then runs, with D-6's policy applied: a Go
+      # binary whose default turns X25519MLKEM768 off fails the leg here,
+      # unless crypto-exceptions.json names it with a date not yet past. The
+      # report is bound to this image's ID, not to a pushed digest; binding and
+      # signing it belong beside S-0005's attestation.
+      #
+      # tar keeps the image's modes, so the tree is made readable first: a
+      # binary only root could read would otherwise be reported as unreadable
+      # rather than judged.
+      - name: Crypto census
+        run: |
+          set -euo pipefail
+          ref="$(docker buildx bake --print "${TARGET}" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['target']['${TARGET}']['tags'][0])")"
+          rootfs="${RUNNER_TEMP}/rootfs-${TARGET}"
+          mkdir -p "${rootfs}"
+          podman create --name "census-${TARGET}" "${ref}" >/dev/null
+          podman export "census-${TARGET}" | tar -x -C "${rootfs}"
+          podman rm "census-${TARGET}" >/dev/null
+          chmod -R u+rwX "${rootfs}"
+          rc=0
+          python3 -I .github/scripts/crypto-census.py "${rootfs}" --target "${TARGET}" \
+            --platform "linux/$(podman image inspect --format '{{.Architecture}}' "${ref}")" \
+            --image-id "$(podman image inspect --format '{{.Id}}' "${ref}")" \
+            --exceptions .github/scripts/crypto-exceptions.json \
+            --out "${RUNNER_TEMP}/crypto-capabilities.json" || rc=$?
+          rm -rf "${rootfs}"
+          exit "${rc}"
+
+      - name: Upload the crypto census
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crypto-capabilities-${{ matrix.target }}-${{ matrix.runner }}
+          path: ${{ runner.temp }}/crypto-capabilities.json
+          if-no-files-found: warn
 
       # Rootless rather than Docker: rootless is where UID mapping, volume
       # ownership and sub-1024 port binds actually fail, and those are the
