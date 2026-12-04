@@ -120,7 +120,11 @@ decisions:
     grade: ASSUMED
     text: >-
       Every target is built, smoked and published for linux/amd64 and linux/arm64,
-      each on a native runner and never under QEMU; `just publish` forces both.
+      each on a native runner and never under QEMU; `just publish` forces both. xray
+      also publishes a darwin/arm64 manifest, cross-compiled in its arm64 leg, smoke-tested
+      from its pushed digest on a macOS runner and only then promoted with the other
+      two; `just publish` adds it. Docker on a Mac still pulls linux/arm64 from the
+      same index.
     paths: [.github/workflows/publish.yaml, .github/workflows/bake.yaml, justfile]
     consequence: >-
       an arm64 host pulls a tested image, and promotion refuses a single-platform
@@ -128,15 +132,26 @@ decisions:
     rationale: >-
       Execution-log D057 and D058 (discovery, ungraded). RFC 0002 §4 and §8 still
       list arm64 as a non-goal (Q-4). Defended: the arm64 leg found D060 and D061.
+    fingerprint: 2160c68b53bb0b7a/a1c9ef6b305c77b2
   - id: D-10
     grade: ASSUMED
     text: >-
       Both workflows' path filters cover `docker-bake.hcl`, `images/**`, `shared/**`
-      and their own file, and leave out READMEs. The required check "Bake Images (build
-      only)" is an `if: always()` aggregate. Actions are pinned by full SHA with a
-      version comment, every checkout sets `persist-credentials: false`, and values
-      reach `run:` through `env:`.
-    paths: [.github/workflows/*.yaml]
+      and their own file, and leave out READMEs. Within a run, only the targets the
+      change affects get legs: those whose `bake --print` definition differs from
+      the base commit's, or whose context, local named context or Dockerfile holds
+      a changed file other than a README.md or AGENTS.md, a moved file counting for
+      both ends, plus any target that builds on one of them; a pull request compares
+      with its merge commit's first parent, and a push with the commit the last successful
+      publish run built, so the changes of a failed or superseded run are taken by
+      the next. A change to either workflow or the planner, a schedule, a dispatch
+      or a base that cannot be compared affects every target. xray's Mac job runs
+      only when the plan lists xray. The required check "Bake Images (build only)"
+      is an `if: always()` aggregate that passes a skipped matrix only when the plan
+      listed no target, and a skipped Mac job only when it did not list xray. Actions
+      are pinned by full SHA with a version comment, every checkout sets `persist-credentials:
+      false`, and values reach `run:` through `env:`.
+    paths: [.github/workflows/*.yaml, .github/scripts/*affected-targets*]
     consequence: >-
       a change under `shared/` runs CI, and an automerged update cannot skip the required
       check
@@ -144,6 +159,7 @@ decisions:
       Execution-log D066 (drift: a `shared/`-only pull request ran nothing), R-44
       (the required check never existed, so Renovate pull requests were merged by
       hand), A45 (a value interpolated into `run:`), R-50.
+    fingerprint: 1ac22c309dc5fe2e/77a4ca58f7e35e60
   - id: D-11
     grade: ASSUMED
     text: >-

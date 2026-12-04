@@ -64,9 +64,21 @@ jobs:
   # extension variant is its own target sharing the base image's directory, so
   # `images/<target>/smoke.sh` does not exist for it and the old check refused
   # every variant on sight.
+  #
+  # Only the targets the push affects are built and published (S-0001/D-10),
+  # so a merge that changes one image moves one image's digest, not every
+  # image's. A push compares with the commit the last successful run of this
+  # workflow built, not with its own `before`: a run that failed, or a pending
+  # run a later push replaced in the ghcr-mutations queue, published nothing,
+  # so its changes are still ahead of that commit and this run takes them. The
+  # schedule and a dispatch rebuild everything.
   plan:
     runs-on: ubuntu-24.04
     name: Plan
+    # actions: read, to find the last successful run.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
 
@@ -75,9 +87,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # The last successful run's commit, however far back, to compare with.
+          fetch-depth: 0
 
       - name: List the targets, each with its smoke test
         id: targets
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           plan="$(docker buildx bake --print)"
@@ -91,10 +108,18 @@ jobs:
               exit 1
             }
           done
-          echo "targets: ${targets}"
-          printf 'targets=%s\n' "$(printf '%s' "${plan}" \
-            | python3 -c 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin)["target"])))')" \
-            >>"${GITHUB_OUTPUT}"
+          # Runs are serialised by ghcr-mutations, so none is running now. With
+          # no successful run to find, or no answer, the base stays empty and
+          # every target is built.
+          base=""
+          if [ "${EVENT}" = push ]; then
+            base="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow publish.yaml --branch main \
+              --status success --limit 1 --json headSha --jq '.[0].headSha // ""')" || base=""
+          fi
+          echo "base: ${base:-none}"
+          affected="$(python3 .github/scripts/affected-targets.py --base "${base}")"
+          echo "targets: ${affected}"
+          printf 'targets=%s\n' "${affected}" >>"${GITHUB_OUTPUT}"
 
   # One leg per target and platform, each on a native runner rather than one
   # runner under QEMU: caddy compiles Go, uv-builder exists to compile wheels,
@@ -104,6 +129,8 @@ jobs:
   # side by side, so a run takes as long as its slowest image.
   build:
     needs: plan
+    # Nothing to publish when the push changed nothing an image reads.
+    if: needs.plan.outputs.targets != '[]'
     strategy:
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
@@ -264,8 +291,11 @@ jobs:
   # The darwin manifest's smoke test, on a Mac: the files pulled back by
   # digest above, run as smoke-darwin.sh runs them. Only then does promote
   # see the digest.
+  #
+  # Only when the plan lists xray: the manifest comes from xray's arm64 leg.
   darwin:
-    needs: build
+    needs: [plan, build]
+    if: contains(fromJSON(needs.plan.outputs.targets), 'xray')
     runs-on: macos-26
     timeout-minutes: 15
     name: xray (darwin/arm64)
@@ -308,7 +338,13 @@ jobs:
   # Promotion is its own job rather than per-leg or per-target, so one image
   # failing its smoke test on either platform cannot leave anything published.
   promote:
-    needs: [build, darwin]
+    needs: [plan, build, darwin]
+    # darwin is skipped when the plan has no xray, and a skipped need would
+    # skip promote too. The legs, and the Mac when it ran, must have passed.
+    if: >-
+      !cancelled() && needs.build.result == 'success'
+      && (needs.darwin.result == 'success'
+          || (needs.darwin.result == 'skipped' && !contains(fromJSON(needs.plan.outputs.targets), 'xray')))
     runs-on: ubuntu-latest
     name: Promote
     outputs:
@@ -340,14 +376,17 @@ jobs:
       # state, so without it a second attempt repoints a tag called immutable.
       - name: Promote
         id: promote
+        env:
+          TARGETS: ${{ needs.plan.outputs.targets }}
         run: |
           set -euo pipefail
 
           export BUILD_STAMP="$(date -u +%Y%m%d)-${{ github.run_id }}.${{ github.run_attempt }}"
 
           plan="$(docker buildx bake --print)"
-          targets=$(printf '%s' "${plan}" \
-            | python3 -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin)["target"])))')
+          # The plan's targets, the ones the legs built: no digest exists for
+          # any other.
+          targets=$(printf '%s' "${TARGETS}" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))')
 
           # Every target is checked before any is tagged, in two halves.
           #
