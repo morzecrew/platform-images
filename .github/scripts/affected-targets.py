@@ -21,7 +21,9 @@ Everything is affected when:
 
 - REV is empty or unknown (a schedule, a dispatch, a first push);
 - the bake file does not print at REV;
-- a changed file is a workflow that builds images, or this script.
+- a changed file is a workflow that builds images, this script, or the
+  crypto census or its exceptions, which every leg runs on its image
+  (S-0006/D-7).
 
 A README.md or AGENTS.md is never a reason: they are documentation, and torve
 rewrites the AGENTS.md projections across many images at once. See
@@ -41,6 +43,8 @@ EVERYTHING = {
     ".github/workflows/bake.yaml",
     ".github/workflows/publish.yaml",
     ".github/scripts/affected-targets.py",
+    ".github/scripts/crypto-census.py",
+    ".github/scripts/crypto-exceptions.json",
 }
 
 

@@ -333,7 +333,10 @@ starts() { "${ENGINE}" logs "${CTR}-relay" 2>&1 | grep -c "Xray .* started" || t
 
 # --- the checks ----------------------------------------------------------------
 
-wait_status "both groups live through the relay's own tunnels" "gateway: last round"
+# A round can come before a group's tunnel answers, and every round is 2 s, so
+# each group is waited for live, not only the first round.
+wait_status "a live through the relay's own tunnel" "$(row a live "a.test ok")"
+wait_status "b live through the relay's own tunnel" "$(row b live "b.test ok")"
 out="$(status)"
 case "${out}" in *"$(row a live "a.test ok")"*"$(row b live "b.test ok")"*) echo "ok: gateway-status: a and b live, a line each" ;;
 *) fail "gateway-status:

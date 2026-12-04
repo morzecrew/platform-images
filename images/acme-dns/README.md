@@ -51,6 +51,26 @@ carries it.
 | --- | --- | --- |
 | [`01-certmagic-new-default.patch`](patches/01-certmagic-new-default.patch) | The API's certificate is managed through certmagic's default config and cache, so its renewal check finds the config it was issued under and renews it. Before, the check got a copy of the default config with no cache, refused it, and never renewed. | [acme-dns/acme-dns#410](https://github.com/acme-dns/acme-dns/pull/410) (merged on the default branch) |
 
+### TLS defaults
+
+Upstream's `go.mod` declares an old `go` line, and Go keeps that release's TLS defaults for the binary even
+when a newer toolchain builds it. Built as upstream ships it, acme-dns's HTTPS API and its ACME client offer
+no hybrid post-quantum key exchange (`tlsmlkem=0,tlssecpmlkem=0`), and its TLS 1.2 handshakes accept SHA-1
+signatures (`tlssha1=1`). The build reverses all three before compiling (S-0006/D-4):
+
+```sh
+go mod edit -godebug=tlsmlkem=1 -godebug=tlssecpmlkem=1 -godebug=tlssha1=0
+```
+
+The setting is written into the binary's build info as its defaults. An operator's own `GODEBUG` replaces
+the image's `multipathtcp=0` wholesale but keeps these unless it names them, and a runtime
+`GODEBUG=tlsmlkem=0` still turns hybrid off, as it does for any Go program. Both ends then offer X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, and still connect to
+a peer that offers only classical groups. None of acme-dns's peers needs SHA-1: Let's Encrypt and current
+ACME clients don't use it. After `go build`, the build reads the binary with `go version -m` and refuses
+it if `DefaultGODEBUG` still turns hybrid off or allows SHA-1. A future upstream `go.mod` that defeats the
+edit therefore fails the build rather than shipping. The certificate stays classical, so this protects the
+session keys against a later quantum attack, not the server's identity.
+
 ## Environment
 
 None of the image's own, and no passthrough: acme-dns reads its configuration file alone. The image sets

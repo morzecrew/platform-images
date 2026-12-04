@@ -1,12 +1,13 @@
 # yaml-language-server: $schema=../../schemas/document.json
 id: S-0006
-title: the images offer hybrid ML-KEM TLS, and CI checks it
+title: >-
+  the images offer hybrid ML-KEM TLS, and CI checks it
 kind: design
 change:
   type: feat
   scope: images
 status: accepted
-implementation: none
+implementation: complete
 depends_on: [S-0001]
 informed_by: [S-0005]
 supersedes: []
@@ -192,17 +193,17 @@ alternatives:
       `postgres`'s `ssl_groups` set to `X25519MLKEM768:X25519:prime256v1`, the one
       hybrid group OpenSSL's own defaults carry.
     rejected_because: >-
-      Accepting SecP384r1MLKEM1024 and SecP256r1MLKEM768 costs a classical client nothing,
-      because the server only chooses among the groups the client offers. Measured,
-      a client preferring SecP384r1MLKEM1024 got it, and X25519 and P-256 clients
-      still connected.
+      Accepting SecP384r1MLKEM1024 and SecP256r1MLKEM768 costs a classical client
+      nothing, because the server only chooses among the groups the client offers.
+      Measured, a client preferring SecP384r1MLKEM1024 got it, and X25519 and P-256
+      clients still connected.
   - option: >-
       Find Go binaries and read their build info with `go version -m` on the runner.
     rejected_because: >-
       It needs a Go toolchain on both runner images, or a setup step in every leg.
-      Every binary here is Go 1.18 or later, and parsing the inline build-info format takes about twenty lines of standard-library Python.
-  - option: >-
-      Add the census to each image's smoke test.
+      Every binary here is Go 1.18 or later, and parsing the inline build-info format
+      takes about twenty lines of standard-library Python.
+  - option: Add the census to each image's smoke test.
     rejected_because: >-
       The census reads the filesystem, which is the same operation for every image.
       Running it once in the workflow covers every target, including ones whose smoke

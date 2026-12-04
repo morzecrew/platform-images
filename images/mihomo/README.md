@@ -237,6 +237,32 @@ the three refused above. The image has **no passthrough channel**: mihomo's
 settings live in its config. A `MIHOMO_CONF__*` variable is reported at start,
 not applied. Any other `MIHOMO_*` name the image does not read draws a warning.
 
+### GODEBUG
+
+The image sets `GODEBUG=multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1`:
+
+- `multipathtcp=0`: listeners take no Multipath TCP by default. Go 1.24+
+  turns it on, and on a kernel without the October 2026 fix an IPv4 MPTCP
+  listener can be taken over remotely. mihomo's `inbound-mptcp: true` still
+  turns it on for its own listeners, so leave that off on such a kernel.
+- `tlsmlkem=1,tlssecpmlkem=1`: hybrid post-quantum key exchange
+  (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024), which upstream's
+  binary turns off in its build (S-0006/D-10). The binary is upstream's, not
+  rebuilt here, so the environment is where the image turns it on.
+
+The hybrid keys reach mihomo's standard-library TLS: subscription and
+rule-provider fetches, DoH, and the other HTTPS clients it builds on Go's
+`crypto/tls`. They don't reach its proxy protocols, which run their own TLS
+and key exchanges. The legacy TLS settings upstream's build keeps
+(`tls10server`, `tls3des`, `tlsrsakex`, `tlssha1`) are left as they are. The
+certificates stay classical, so hybrid key exchange protects session keys
+against a later quantum attack, not a server's identity.
+
+`GODEBUG` is Go's variable, so setting it replaces the whole value. An
+operator who sets their own must keep all three keys, or mihomo goes back to
+classical-only key exchange and MPTCP listeners without a word. The smoke
+test asserts the image's environment carries all three.
+
 ### Startup summary
 
 Printed on stderr before mihomo starts. It shows the paths a value came from,

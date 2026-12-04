@@ -296,6 +296,12 @@ Use the module’s Caddyfile syntax (`rate_limit { zone ... { key, events, windo
 
 **Check:** `caddy list-modules` should list **`http.handlers.rate_limit`** (use **`docker run --entrypoint caddy … list-modules`** if your entrypoint runs validation first).
 
+### TLS and hybrid key exchange
+
+When a site serves HTTPS, Caddy 2.11.9 offers the hybrid post-quantum group **X25519MLKEM768** by default, and still accepts a client that offers only classical groups. Caddy sets its own curve list, so it refuses a client that offers only **SecP256r1MLKEM768** or only **SecP384r1MLKEM1024**, even though Go 1.27 would offer both. The only way to change that is a Caddy release, not a setting in this image (S-0006/D-8). The smoke test negotiates X25519MLKEM768 with a client that offers nothing else.
+
+The certificate chain stays classical, ACME-issued or not. Hybrid key exchange protects the session keys against a later quantum attack on recorded traffic. It does not protect the server's identity.
+
 ## Layout
 
 - `Dockerfile` — multi-stage Coraza + CRS build, **`xcaddy`** with Coraza + **mholt/caddy-ratelimit** (`MHOLT_RL_SHA`), optional **`caddy` user** + ownership, **`CADDY_HEALTH_PATH`**, **`CADDY_CONFIG_DIR`** / **`CADDY_SERVERS_DIR`** / **`snippet_defs.d`**

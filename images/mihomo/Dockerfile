@@ -50,7 +50,13 @@ FROM gcr.io/distroless/static-debian13:nonroot
 # kernel without the October 2026 fix an IPv4 MPTCP listener can be taken
 # over remotely. GODEBUG sets only the default: mihomo's inbound-mptcp: true
 # still turns it on for its listeners, so leave that off on such a kernel.
-ENV GODEBUG=multipathtcp=0
+#
+# S-0006/D-10: upstream's binary keeps its build's TLS defaults, which turn
+# hybrid ML-KEM key exchange off (tlsmlkem=0,tlssecpmlkem=0). It is copied, not
+# built, so this environment is the one place the image can turn it on. It
+# reaches mihomo's standard-library TLS, not its proxy protocols, and an
+# operator's own GODEBUG replaces the whole value (README.md, "Environment").
+ENV GODEBUG=multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1
 
 COPY --from=upstream --chown=0:0 /mihomo /usr/local/bin/mihomo
 # No --chmod: with several sources it applies to the directory it creates

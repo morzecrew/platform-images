@@ -123,6 +123,50 @@ it was added carry no signed statement, and cannot be given one afterwards.
 Build arguments are recorded in max-mode provenance, so never pass a secret as
 one.
 
+### Post-quantum key exchange
+
+Each TLS leg of each image is described in four words
+([S-0006](.torve/specs/S-0006/document.yaml)):
+
+- **supported**: the linked TLS library implements the hybrid group;
+- **offered**: the image's default sends or accepts it;
+- **negotiated**: a handshake in this repository's tests selected it;
+- **required**: nothing else is accepted.
+
+A leg nobody has tested is **unknown**, never inferred from a library
+version. No image requires hybrid key exchange. Each still accepts a peer that
+offers only classical groups, and requiring hybrid is the deployment's
+setting.
+
+| Image | Leg | By default | Evidence |
+|---|---|---|---|
+| postgres, all three tags | server, once `ssl = on` | offers X25519MLKEM768, SecP384r1MLKEM1024 and SecP256r1MLKEM768, then X25519 and P-256 | negotiated in its smoke test |
+| pgbouncer | client and server legs | offers X25519MLKEM768, and cannot require it | client leg negotiated in its smoke test |
+| caddy | HTTPS | offers X25519MLKEM768, and refuses the other two hybrids | negotiated in its smoke test |
+| acme-dns | HTTPS API and ACME client | offers all three hybrid groups | its build info; the build fails without them |
+| mihomo | standard-library TLS: fetches, DoH | offers all three hybrid groups, through `GODEBUG` | its smoke test asserts the environment |
+| python-distroless, npm-builder, flyway | clients | offer X25519MLKEM768 | measured for S-0006, not tested in CI |
+| valkey | TLS, which its environment contract does not expose | offers X25519MLKEM768 | measured for S-0006, not tested in CI |
+| xray, mihomo, openflux | proxy protocols | unknown | not tested |
+| caddy-acmedns, caddy-l4, proxy-warm, rustfs, openvpn, uv-builder | their TLS listeners and transports | unknown | not tested |
+
+Every bake run uploads one report per target and runner, as the artifact
+`crypto-capabilities-<target>-<runner>`. It names each Go binary's TLS
+defaults as its build info records them, the OpenSSL and LibreSSL versions
+each binary carries, which binaries link libssl or libcrypto, the Rust TLS
+crates and the JDK. A Go binary whose default turns X25519MLKEM768 off fails
+its leg, unless
+[`.github/scripts/crypto-exceptions.json`](.github/scripts/crypto-exceptions.json)
+names it with a reason and a review date that has not passed. A version string
+is not proof that a binary links that library, and neither is proof of what a
+handshake negotiates.
+
+Hybrid key exchange protects the session keys against an attacker who records
+traffic now and breaks the classical exchange later. It is not post-quantum
+authentication: the certificates and the handshake signatures are classical,
+so a peer's identity has no such protection. Nothing here should be read as
+quantum-safe.
+
 ## License
 
 [MIT](./LICENSE) © Morze Technologies

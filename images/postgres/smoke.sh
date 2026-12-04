@@ -451,4 +451,55 @@ expect_not_in "the beaten env value is not reported as effective" "${logs}" "sou
 echo "ok: ALTER SYSTEM is reported as the layer that won"
 "${ENGINE}" rm -f "${CTR}" >/dev/null
 
+# --- S-0006/D-3: TLS negotiates the hybrid groups the baked ssl_groups names --
+
+# A configured value says nothing about what a handshake selects, so the
+# handshake is the evidence. The certificate is throwaway, made with the image's
+# own openssl, and s_client runs in the same container: no second image.
+baked_groups='X25519MLKEM768:SecP384r1MLKEM1024:SecP256r1MLKEM768/X25519:prime256v1'
+"${ENGINE}" run -d --name "${CTR}" -e POSTGRES_PASSWORD=smoke "${IMAGE}" >/dev/null
+for _ in $(seq 1 60); do
+	"${ENGINE}" exec "${CTR}" pg_isready -U postgres >/dev/null 2>&1 && break
+	sleep 2
+done
+# Written as postgres into the data directory, so the server owns the key and
+# a relative ssl_key_file finds it; postgres refuses a key others can read.
+"${ENGINE}" exec -u postgres "${CTR}" sh -c 'cd "${PGDATA}" &&
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+		-subj /CN=smoke -keyout smoke-tls.key -out smoke-tls.crt 2>/dev/null &&
+	chmod 0600 smoke-tls.key'
+# All three are sighup keys, so a reload turns TLS on without a restart.
+"${ENGINE}" exec "${CTR}" psql -U postgres -v ON_ERROR_STOP=1 -q \
+	-c "ALTER SYSTEM SET ssl_cert_file = 'smoke-tls.crt'" \
+	-c "ALTER SYSTEM SET ssl_key_file = 'smoke-tls.key'" \
+	-c "ALTER SYSTEM SET ssl = on" \
+	-c "SELECT pg_reload_conf()" >/dev/null
+# The reload is asynchronous: wait until a new session sees it.
+for _ in $(seq 1 30); do
+	[ "$("${ENGINE}" exec "${CTR}" psql -U postgres -tAc "SHOW ssl")" = on ] && break
+	sleep 1
+done
+got=$("${ENGINE}" exec "${CTR}" psql -U postgres -tAc "SHOW ssl")
+[ "${got}" = on ] || { echo "FAIL: ssl is '${got}' after the reload"; logs_of | tail -5; exit 1; }
+got=$("${ENGINE}" exec "${CTR}" psql -U postgres -tAc "SHOW ssl_groups")
+[ "${got}" = "${baked_groups}" ] || {
+	echo "FAIL: ssl_groups is '${got}', expected the baked '${baked_groups}'"; exit 1; }
+echo "ok: ssl_groups is the baked hybrid-first list"
+
+handshake() {
+	"${ENGINE}" exec "${CTR}" sh -c "echo Q | timeout 10 openssl s_client \
+		-connect 127.0.0.1:5432 -starttls postgres -tls1_3 -groups '$1' 2>&1" || true
+}
+
+expect_in "ssl_groups: a hybrid-only client negotiates X25519MLKEM768" \
+	"$(handshake X25519MLKEM768)" "Negotiated TLS1.3 group: X25519MLKEM768"
+# This client lists the hybrid group but sends a key share only for X25519.
+# The '/' in ssl_groups makes the server answer with a HelloRetryRequest for
+# the hybrid tuple; without it, the client is given X25519.
+expect_in "ssl_groups: a client sharing only X25519 first still gets X25519MLKEM768" \
+	"$(handshake X25519:X25519MLKEM768)" "Negotiated TLS1.3 group: X25519MLKEM768"
+expect_in "ssl_groups: a classical-only client still completes a handshake" \
+	"$(handshake X25519)" "New, TLSv1.3, Cipher is"
+"${ENGINE}" rm -f "${CTR}" >/dev/null
+
 echo "PASS: postgres"

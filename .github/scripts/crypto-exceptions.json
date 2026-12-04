@@ -1,0 +1,28 @@
+{
+  "exceptions": [
+    {
+      "target": "mihomo",
+      "path": "/usr/local/bin/mihomo",
+      "reason": "Upstream's binary, copied unchanged, whose build turns hybrid key exchange off (tlsmlkem=0). The image's GODEBUG turns it on at runtime (S-0006/D-10), which build info cannot show.",
+      "review_by": "2027-06-04"
+    },
+    {
+      "target": "postgres",
+      "path": "/usr/local/bin/gosu",
+      "reason": "The postgres:18 base's gosu (Go 1.24, tlsmlkem=0). It switches user and execs the server, and opens no TLS connection.",
+      "review_by": "2027-06-04"
+    },
+    {
+      "target": "postgres-pgvector",
+      "path": "/usr/local/bin/gosu",
+      "reason": "The postgres:18 base's gosu (Go 1.24, tlsmlkem=0). It switches user and execs the server, and opens no TLS connection.",
+      "review_by": "2027-06-04"
+    },
+    {
+      "target": "postgres-cron",
+      "path": "/usr/local/bin/gosu",
+      "reason": "The postgres:18 base's gosu (Go 1.24, tlsmlkem=0). It switches user and execs the server, and opens no TLS connection.",
+      "review_by": "2027-06-04"
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../../schemas/amendments.json
+amendments:
+  - id: A-1
+    at: '2026-12-04T22:02:51Z'
+    title: >-
+      the census counts a hybrid group only from the Go release that added it
+    md: |-
+      Go's own table (`internal/godebugs`) has `tlsmlkem` changing in Go 1.24 and `tlssecpmlkem` in Go 1.26. A binary built with an older Go has no `tlsmlkem=0` in its `DefaultGODEBUG` because it has no ML-KEM at all, so the GODEBUG rule alone would have reported it `on`. The census reports it `off`, and D-6 fails it. No image is built with a Go older than 1.24 today: the oldest is the postgres base's gosu, at 1.24.6. The census also lists the files it cannot read, so a binary only root can read is not skipped without a word, and bake.yaml makes the exported tree readable before the census runs.
+    changes:
+      - subject: D-5
+        field: text
+        before: >-
+          `.github/scripts/crypto-census.py` is Python standard library only, and
+          runs nothing it reads. It reads an exported image rootfs and writes one
+          `morze.crypto-capability.v1` JSON document. For each Go binary it records
+          the Go version, the main module, the `tls*` and `x509*` keys of `DefaultGODEBUG`,
+          `hybrid_kex_default` for X25519MLKEM768 (`off` only under `tlsmlkem=0`)
+          and `secp_hybrids_default` for SecP256r1MLKEM768 and SecP384r1MLKEM1024
+          (`off` under `tlsmlkem=0` or `tlssecpmlkem=0`), each `on`, `off` or `unknown`.
+          It reads Go build info at a 16-byte-aligned magic, in the inline format
+          (`flags & 0x02`), and anything else leaves the binary `unknown`. For each
+          ELF it records the OpenSSL or LibreSSL version banner it carries, and whether
+          it links libssl or libcrypto. It also records the Rust TLS crates named
+          in each binary and the JDK `release` file. It states facts, never a verdict
+          about quantum safety.
+        after: >-
+          `.github/scripts/crypto-census.py` is Python standard library only, and
+          runs nothing it reads. It reads an exported image rootfs and writes one
+          `morze.crypto-capability.v1` JSON document. For each Go binary it records
+          the Go version, the main module, the `tls*` and `x509*` keys of `DefaultGODEBUG`,
+          `hybrid_kex_default` for X25519MLKEM768 (`off` under `tlsmlkem=0`, or a
+          Go older than 1.24) and `secp_hybrids_default` for SecP256r1MLKEM768 and
+          SecP384r1MLKEM1024 (`off` under `tlsmlkem=0` or `tlssecpmlkem=0`, or a Go
+          older than 1.26), each `on`, `off` or `unknown`. It reads Go build info
+          at a 16-byte-aligned magic, in the inline format (`flags & 0x02`), and anything
+          else leaves the binary `unknown`. For each ELF it records the OpenSSL or
+          LibreSSL version banner it carries, and whether it links libssl or libcrypto.
+          It also records the Rust TLS crates named in each binary and the JDK `release`
+          file, and lists any file it cannot read. It states facts, never a verdict
+          about quantum safety.
+      - subject: D-5
+        field: fingerprint
+        after: a4744c53c19c092f/485b117bc2f9bf2b
