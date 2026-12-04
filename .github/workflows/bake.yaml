@@ -249,7 +249,7 @@ jobs:
   # routes and resolver smoke-darwin.sh takes over and checks are given back.
   xray-darwin:
     needs: bake
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     name: xray (macos-15)
 

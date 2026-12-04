@@ -266,7 +266,7 @@ jobs:
   # see the digest.
   darwin:
     needs: build
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     name: xray (darwin/arm64)
 
