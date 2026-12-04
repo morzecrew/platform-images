@@ -990,6 +990,48 @@ amendments:
       both take. Neither inbound asks for a login once it has none, so a list that
       comes to no account is refused rather than opening the proxy, and a refusal
       names the line, never a user or a password.
+  - id: A-28
+    at: '2026-12-04T13:14:26Z'
+    title: >-
+      CI builds and publishes only the targets a change affects
+    changes:
+      - subject: D-10
+        field: paths
+        before: [.github/workflows/*.yaml]
+        after: [.github/workflows/*.yaml, .github/scripts/*affected-targets*]
+      - subject: D-10
+        field: text
+        before: >-
+          Both workflows' path filters cover `docker-bake.hcl`, `images/**`, `shared/**`
+          and their own file, and leave out READMEs. The required check "Bake Images
+          (build only)" is an `if: always()` aggregate. Actions are pinned by full
+          SHA with a version comment, every checkout sets `persist-credentials: false`,
+          and values reach `run:` through `env:`.
+        after: >-
+          Both workflows' path filters cover `docker-bake.hcl`, `images/**`, `shared/**`
+          and their own file, and leave out READMEs. Within a run, only the targets
+          the change affects get legs: those whose `bake --print` definition differs
+          from the base commit's, or whose context, local named context or Dockerfile
+          holds a changed file other than a README.md or AGENTS.md, plus any target
+          that builds on one of them; a pull request compares with its merge commit's
+          first parent and a push with its `before` commit. A change to either workflow
+          or the planner, a schedule, a dispatch or a base that cannot be compared
+          affects every target. The required check "Bake Images (build only)" is an
+          `if: always()` aggregate that passes a skipped matrix only when the plan
+          listed no target. Actions are pinned by full SHA with a version comment,
+          every checkout sets `persist-credentials: false`, and values reach `run:`
+          through `env:`.
+      - subject: D-10
+        field: fingerprint
+        after: 6513c7332b21f64c/77a4ca58f7e35e60
+    md: >-
+      Every pull request and every merge built, smoked and published all nineteen
+      targets on both platforms, about forty legs, whatever it changed, and each publish
+      moved every image's digest, so consumers pinning digests got an update for
+      images whose inputs had not changed. A planner now compares the change with
+      its base and gives legs only to the targets it affects; the weekly rebuild and
+      a dispatch still build everything, which also catches a target a failed publish
+      left behind.
 editorial:
   - subject: D-5
     field: text

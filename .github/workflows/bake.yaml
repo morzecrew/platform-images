@@ -43,6 +43,9 @@ jobs:
           # in .git/config would be readable by all of it, and nothing here
           # pushes.
           persist-credentials: false
+          # The PR's merge commit and its first parent, the base it is
+          # compared with below.
+          fetch-depth: 2
 
       - name: Test the shared env-config helper
         run: sh shared/test/run.sh -v
@@ -62,14 +65,25 @@ jobs:
       - name: Test the digest follower
         run: bash .github/scripts/test-follow-digest.sh
 
+      - name: Test the affected-target planner
+        run: bash .github/scripts/test-affected-targets.sh
+
       # Driven by targets, not by directories. Iterating images/*/smoke.sh tests
       # one image per directory, which silently skips any target sharing a
       # directory with another -- every postgres extension variant. A target's
       # context *is* its image directory, and a variant inherits it, so
       # `bake --print` already answers "which script tests this target" with no
       # naming convention to get wrong. publish.yaml resolves it the same way.
+      #
+      # Every target needs its smoke test, but only the targets this pull
+      # request affects get legs (S-0001/D-10): a change to one image builds
+      # that image, a change to shared/ builds the images that read it, and a
+      # change to this workflow builds everything. A dispatch builds everything.
+      # The --with pairs are the legs below that build a second target.
       - name: List the targets, each with its smoke test
         id: targets
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           plan="$(docker buildx bake --print)"
@@ -85,10 +99,14 @@ jobs:
             }
           done
           [ "${failed}" -eq 0 ]
-          echo "targets: ${targets}"
-          printf 'targets=%s\n' "$(printf '%s' "${plan}" \
-            | python3 -c 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin)["target"])))')" \
-            >>"${GITHUB_OUTPUT}"
+          base=""
+          if [ "${EVENT}" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+            base="$(git rev-parse HEAD^1)"
+          fi
+          affected="$(python3 .github/scripts/affected-targets.py --base "${base}" \
+            --with uv-builder=python-distroless --with caddy=npm-builder)"
+          echo "targets: ${affected}"
+          printf 'targets=%s\n' "${affected}" >>"${GITHUB_OUTPUT}"
 
   # One leg per target and platform, each on a native runner, so an image that
   # builds or starts on amd64 only fails here rather than in the publish run.
@@ -96,6 +114,9 @@ jobs:
   # than the sum of them all.
   bake:
     needs: plan
+    # No leg at all when nothing an image reads changed: a matrix over an empty
+    # list is an error, not a no-op.
+    if: needs.plan.outputs.targets != '[]'
     strategy:
       # One leg failing says nothing about the others; cancelling them would
       # hide whether a fix is needed once or several times.
@@ -126,7 +147,9 @@ jobs:
       # build step verified.
       #
       # uv-builder's leg also builds python-distroless: build-uv-app's test
-      # below runs this commit's builder output on this commit's runtime.
+      # below runs this commit's builder output on this commit's runtime. The
+      # plan's --with pairs give it a leg when python-distroless changes, and
+      # caddy's when npm-builder does.
       #
       # `type=oci`, not `type=docker`: every target inherits `_attested`, and
       # attestations make the result a manifest list, which the docker exporter
@@ -220,7 +243,8 @@ jobs:
   # job stands for all of them and keeps its name when the matrix changes.
   # `always()` is load-bearing: a required check that is skipped counts as
   # passed, so without it a failed leg would read as green here. plan is named
-  # too: when it fails, the legs are skipped, and skipped is not success.
+  # too: when it fails, the legs are skipped, and skipped is not success. The
+  # one skip that passes is plan's own empty target list.
   required:
     needs: [plan, bake]
     if: always()
@@ -232,4 +256,7 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           BAKE: ${{ needs.bake.result }}
-        run: test "${PLAN}" = success && test "${BAKE}" = success
+          TARGETS: ${{ needs.plan.outputs.targets }}
+        run: |
+          test "${PLAN}" = success
+          test "${BAKE}" = success || { test "${BAKE}" = skipped && test "${TARGETS}" = '[]'; }

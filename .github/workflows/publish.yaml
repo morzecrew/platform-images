@@ -64,6 +64,11 @@ jobs:
   # extension variant is its own target sharing the base image's directory, so
   # `images/<target>/smoke.sh` does not exist for it and the old check refused
   # every variant on sight.
+  #
+  # Only the targets the push affects are built and published (S-0001/D-10),
+  # so a merge that changes one image moves one image's digest, not every
+  # image's. The schedule and a dispatch rebuild everything, which also picks
+  # up a target a failed run left behind.
   plan:
     runs-on: ubuntu-24.04
     name: Plan
@@ -75,9 +80,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # The push's `before` commit, whatever the push held, to compare with.
+          fetch-depth: 0
 
       - name: List the targets, each with its smoke test
         id: targets
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           plan="$(docker buildx bake --print)"
@@ -91,10 +101,11 @@ jobs:
               exit 1
             }
           done
-          echo "targets: ${targets}"
-          printf 'targets=%s\n' "$(printf '%s' "${plan}" \
-            | python3 -c 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin)["target"])))')" \
-            >>"${GITHUB_OUTPUT}"
+          base=""
+          if [ "${EVENT}" = push ]; then base="${BEFORE}"; fi
+          affected="$(python3 .github/scripts/affected-targets.py --base "${base}")"
+          echo "targets: ${affected}"
+          printf 'targets=%s\n' "${affected}" >>"${GITHUB_OUTPUT}"
 
   # One leg per target and platform, each on a native runner rather than one
   # runner under QEMU: caddy compiles Go, uv-builder exists to compile wheels,
@@ -104,6 +115,8 @@ jobs:
   # side by side, so a run takes as long as its slowest image.
   build:
     needs: plan
+    # Nothing to publish when the push changed nothing an image reads.
+    if: needs.plan.outputs.targets != '[]'
     strategy:
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
@@ -221,7 +234,7 @@ jobs:
   # Promotion is its own job rather than per-leg or per-target, so one image
   # failing its smoke test on either platform cannot leave anything published.
   promote:
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-latest
     name: Promote
     outputs:
@@ -253,14 +266,17 @@ jobs:
       # state, so without it a second attempt repoints a tag called immutable.
       - name: Promote
         id: promote
+        env:
+          TARGETS: ${{ needs.plan.outputs.targets }}
         run: |
           set -euo pipefail
 
           export BUILD_STAMP="$(date -u +%Y%m%d)-${{ github.run_id }}.${{ github.run_attempt }}"
 
           plan="$(docker buildx bake --print)"
-          targets=$(printf '%s' "${plan}" \
-            | python3 -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin)["target"])))')
+          # The plan's targets, the ones the legs built: no digest exists for
+          # any other.
+          targets=$(printf '%s' "${TARGETS}" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))')
 
           # Every target is checked before any is tagged, in two halves.
           #

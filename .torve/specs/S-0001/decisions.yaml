@@ -132,11 +132,18 @@ decisions:
     grade: ASSUMED
     text: >-
       Both workflows' path filters cover `docker-bake.hcl`, `images/**`, `shared/**`
-      and their own file, and leave out READMEs. The required check "Bake Images (build
-      only)" is an `if: always()` aggregate. Actions are pinned by full SHA with a
-      version comment, every checkout sets `persist-credentials: false`, and values
-      reach `run:` through `env:`.
-    paths: [.github/workflows/*.yaml]
+      and their own file, and leave out READMEs. Within a run, only the targets the
+      change affects get legs: those whose `bake --print` definition differs from
+      the base commit's, or whose context, local named context or Dockerfile holds
+      a changed file other than a README.md or AGENTS.md, plus any target that builds
+      on one of them; a pull request compares with its merge commit's first parent
+      and a push with its `before` commit. A change to either workflow or the planner,
+      a schedule, a dispatch or a base that cannot be compared affects every target.
+      The required check "Bake Images (build only)" is an `if: always()` aggregate
+      that passes a skipped matrix only when the plan listed no target. Actions are
+      pinned by full SHA with a version comment, every checkout sets `persist-credentials:
+      false`, and values reach `run:` through `env:`.
+    paths: [.github/workflows/*.yaml, .github/scripts/*affected-targets*]
     consequence: >-
       a change under `shared/` runs CI, and an automerged update cannot skip the required
       check
@@ -144,6 +151,7 @@ decisions:
       Execution-log D066 (drift: a `shared/`-only pull request ran nothing), R-44
       (the required check never existed, so Renovate pull requests were merged by
       hand), A45 (a value interpolated into `run:`), R-50.
+    fingerprint: 6513c7332b21f64c/77a4ca58f7e35e60
   - id: D-11
     grade: ASSUMED
     text: >-

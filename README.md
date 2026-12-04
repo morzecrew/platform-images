@@ -20,8 +20,11 @@ just push uv-builder 3.14
 ```
 
 **Publishing is CI's job, not a local command.** A merge to `main` that touches
-`docker-bake.hcl` or `images/**` publishes, as does the weekly rebuild and a
-manual run of [publish.yaml](.github/workflows/publish.yaml). Each of those
+`docker-bake.hcl`, `images/**` or `shared/**` publishes the images it affects:
+an image whose directory, bake definition or shared files changed, and no
+other, so its neighbours keep their digests. The weekly rebuild and a manual
+run of [publish.yaml](.github/workflows/publish.yaml) publish every image. Pull
+requests build and smoke-test the same set. Each of those
 builds the image for `linux/amd64` and `linux/arm64`, each on a native runner,
 pushes it by digest with no tag attached, smoke-tests that exact digest on its
 own platform, and only then moves the tags to an index carrying both.
