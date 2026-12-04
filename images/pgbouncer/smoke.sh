@@ -459,4 +459,39 @@ expect_refusal "PGBOUNCER_DB_PASSWORD_FILE unreadable as --user 70" \
 	--user 70 "${DBARGS[@]}" -e PGBOUNCER_DB_PASSWORD_FILE=/run/secrets/pw \
 	-v "${SECVOL}:/run/secrets:ro,Z"
 
+# --- 11. the client leg negotiates hybrid key exchange by default ---------
+
+# S-0006/D-9: pgbouncer leaves OpenSSL's default group list in place, which
+# offers X25519MLKEM768, and it cannot be made to require it:
+# client_tls_ecdhcurve = X25519MLKEM768 is a fatal startup error in 1.26.1.
+# So the default is what is asserted. The certificate is throwaway, made by
+# the sidecar's openssl, and world-readable so uid 70 reads it after the drop.
+# `z`, not `Z`: the sidecar writes the directory and the pooler reads it.
+mkdir -p "${WORK}/tls"
+chmod 0755 "${WORK}/tls"
+"${ENGINE}" run --rm -v "${WORK}/tls:/tls:z" --entrypoint sh postgres:18 -c \
+	"openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+		-subj /CN=${CTR} -keyout /tls/key.pem -out /tls/cert.pem 2>/dev/null &&
+	chmod 0644 /tls/key.pem /tls/cert.pem"
+
+PWSRC=(-e PGBOUNCER_DB_PASSWORD_FILE=/run/secrets/pw
+	-v "${WORK}/pw:/run/secrets/pw:ro,Z")
+start_pooler -v "${WORK}/tls:/etc/pgbouncer/tls:ro,z" \
+	-e PGBOUNCER_CONF__client_tls_sslmode=require \
+	-e PGBOUNCER_CONF__client_tls_key_file=/etc/pgbouncer/tls/key.pem \
+	-e PGBOUNCER_CONF__client_tls_cert_file=/etc/pgbouncer/tls/cert.pem
+wait_pooler
+got="$("${ENGINE}" exec "${PGSIDE}" sh -c "echo Q | timeout 10 openssl s_client \
+	-connect ${CTR}:6432 -starttls postgres -tls1_3 -groups X25519MLKEM768 2>&1" || true)"
+case "${got}" in
+*"Negotiated TLS1.3 group: X25519MLKEM768"*)
+	echo "tls: a client offering only X25519MLKEM768 negotiates it on the client leg" ;;
+*)
+	echo "FAIL: a client offering only X25519MLKEM768 did not negotiate it with the pooler"
+	printf '%s\n' "${got}" | tail -10
+	exit 1
+	;;
+esac
+"${ENGINE}" rm -f "${CTR}" >/dev/null
+
 echo "PASS: pgbouncer"

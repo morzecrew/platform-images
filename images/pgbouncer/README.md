@@ -110,6 +110,26 @@ A credential holding a newline or a `"` is refused at startup. Neither can
 survive the file's format: a `"` ends a quoted field early, so the stored
 password would not be the one given.
 
+### TLS and hybrid key exchange
+
+TLS is off on both legs until a deployment sets it through the passthrough
+channel: `client_tls_*` toward clients, `server_tls_*` toward Postgres. Both
+legs negotiate the hybrid group X25519MLKEM768 with PgBouncer's defaults,
+because it leaves OpenSSL 3.5's default group list in place. The smoke test
+asserts this on the client leg. The server leg reached a Postgres that accepts
+only hybrid groups, with `verify-full`, when measured for S-0006 but is not
+tested here. That list offers no other hybrid group, so a client that offers
+only SecP256r1MLKEM768 or SecP384r1MLKEM1024 is refused.
+
+Hybrid cannot be required at the pooler. `client_tls_ecdhcurve =
+X25519MLKEM768` stops PgBouncer 1.26.1 at startup with
+`invalid client_tls_ecdhecurve` (S-0006/D-9). A deployment that needs
+hybrid-only enforces it at the peers: `ssl_groups` on the Postgres side (see
+the postgres image's [TLS section](../postgres/README.md#tls-and-hybrid-key-exchange))
+and the client's own group list. The certificates stay classical, so hybrid
+key exchange protects the session keys against a later quantum attack, not
+either side's identity.
+
 ## Privileges
 
 The container **starts as root**. Before PgBouncer starts, the entrypoint hands
