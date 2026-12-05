@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"sync/atomic"
@@ -26,7 +27,11 @@ const (
 // counted, for a probe in another image that runs this binary from a
 // read-only mount of this one. It prints "<bytes> <milliseconds>" on stdout
 // whatever the outcome, the body's bytes and the time since the request
-// began, and says on stderr what ended it.
+// began, and says on stderr what ended it. With -again, a whole body is
+// followed by the same GET on the connection kept open, and its milliseconds
+// follow as a third figure: a round trip through the proxy with no
+// handshake, what a client that keeps its connections waits. It is left off,
+// with a word on stderr, when that request fails or needs a new connection.
 func fetchCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -34,8 +39,9 @@ func fetchCmd(args []string, stdout, stderr io.Writer) int {
 	readTimeout := fs.Duration("read-timeout", 10*time.Second, "nothing either way for this long ends it")
 	timeout := fs.Duration("timeout", time.Minute, "the most the whole request may take")
 	upload := fs.Int64("upload", 0, "send this many bytes as a POST body; 0, the default, sends a GET")
+	again := fs.Bool("again", false, "after a whole body, the same GET again on the connection kept open, its milliseconds a third figure")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: xray-entrypoint fetch -proxy <url> [-read-timeout 10s] [-timeout 1m] [-upload <bytes>] <http or https URL>")
+		fmt.Fprintln(stderr, "usage: xray-entrypoint fetch -proxy <url> [-read-timeout 10s] [-timeout 1m] [-upload <bytes> | -again] <http or https URL>")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -61,6 +67,9 @@ func fetchCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if *readTimeout <= 0 || *timeout <= 0 || *upload < 0 {
 		return usage("the timeouts must be above 0 and -upload 0 or more")
+	}
+	if *again && *upload > 0 {
+		return usage("-again repeats a GET, not an upload")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
@@ -127,8 +136,46 @@ func fetchCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fetch: %s: cut short after %d bytes: %s\n", resp.Status, n, why(err))
 		return fetchPartial
 	}()
-	fmt.Fprintf(stdout, "%d %d\n", n, time.Since(start).Milliseconds())
+	out := fmt.Sprintf("%d %d", n, time.Since(start).Milliseconds())
+	if *again && code == fetchWhole {
+		if ms, err := fetchAgain(ctx, client, target, idle, *readTimeout); err != nil {
+			fmt.Fprintf(stderr, "fetch: again: %s\n", why(err))
+		} else {
+			out += fmt.Sprintf(" %d", ms)
+		}
+	}
+	fmt.Fprintln(stdout, out)
 	return code
+}
+
+// fetchAgain is -again's GET, timed until its body is whole, on the
+// connection the first request left open. One that needed a new connection
+// is no round trip without a handshake, so it is an error.
+func fetchAgain(ctx context.Context, client *http.Client, target *url.URL, idle *time.Timer, readTimeout time.Duration) (int64, error) {
+	reused := false
+	trace := &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) { reused = c.Reused }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodGet, target.String(), nil)
+	if err != nil {
+		return 0, err
+	}
+	idle.Reset(readTimeout)
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if _, err := io.Copy(io.Discard, idleReader{resp.Body, idle, readTimeout}); err != nil {
+		return 0, err
+	}
+	ms := time.Since(start).Milliseconds()
+	switch {
+	case !reused:
+		return 0, errors.New("it took a new connection, the first one closed")
+	case resp.StatusCode < 200 || resp.StatusCode > 299:
+		return 0, errors.New(resp.Status)
+	}
+	return ms, nil
 }
 
 // zeros is an endless body of zero bytes, held in no buffer of its own.

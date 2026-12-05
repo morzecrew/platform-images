@@ -1237,7 +1237,7 @@ static, so a probe in another image with a shell can run it from a read-only
 mount of this one.
 
 ```sh
-xray-entrypoint fetch -proxy http://127.0.0.1:10809 [-read-timeout 10s] [-timeout 1m] [-upload <bytes>] <url>
+xray-entrypoint fetch -proxy http://127.0.0.1:10809 [-read-timeout 10s] [-timeout 1m] [-upload <bytes> | -again] <url>
 ```
 
 - **`-proxy`** is required: an `http`, `https`, `socks5` or `socks5h` URL.
@@ -1251,6 +1251,14 @@ xray-entrypoint fetch -proxy http://127.0.0.1:10809 [-read-timeout 10s] [-timeou
 - **`-timeout`** caps the whole request.
 - **`-upload N`** sends N zero bytes as a POST body instead of a GET. 0, the
   default, sends a GET.
+- **`-again`**: after a whole body, the same GET is sent again on the
+  connection the first request left open. Its time is printed as a third
+  figure, `<bytes> <milliseconds> <again milliseconds>`. That time is one
+  round trip through the proxy without a handshake, which is what a client
+  that keeps its connections open waits for. The third figure is left off,
+  with a note on stderr, when that request fails or needs a new connection.
+  The exit code is still the first request's. `-again` can't be combined with
+  `-upload`.
 
 Redirects are not followed, and no compression is asked for, so the bytes
 counted are the bytes sent. Whatever the outcome, `<bytes> <milliseconds>` is

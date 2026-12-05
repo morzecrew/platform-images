@@ -232,6 +232,44 @@ func TestFetchTunnelsAndChecksTheCertificate(t *testing.T) {
 	}
 }
 
+// A proxy that answers each request itself, as the target would, keeping
+// the connection unless told to close it.
+func fetchAgainProxy(t *testing.T, closing bool) (string, *atomic.Int32) {
+	t.Helper()
+	conns := new(atomic.Int32)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if closing {
+			w.Header().Set("Connection", "close")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv.URL, conns
+}
+
+func TestFetchAgainTimesTheKeptConnection(t *testing.T) {
+	for _, closing := range []bool{false, true} {
+		proxy, conns := fetchAgainProxy(t, closing)
+		var out, errb bytes.Buffer
+		code := fetchCmd([]string{"-proxy", proxy, "-again", "http://example.invalid/generate_204"}, &out, &errb)
+		f := strings.Fields(out.String())
+		switch {
+		case code != fetchWhole:
+			t.Fatalf("closing=%v: exit %d: %s", closing, code, errb.String())
+		case !closing && (len(f) != 3 || conns.Load() != 1):
+			t.Fatalf("kept: %q on %d connections, not three figures on one: %s", out.String(), conns.Load(), errb.String())
+		case closing && (len(f) != 2 || !strings.Contains(errb.String(), "new connection")):
+			t.Fatalf("closed: %q, not two figures with why: %s", out.String(), errb.String())
+		}
+	}
+}
+
 func TestFetchUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"https://example.com/"},
@@ -240,6 +278,7 @@ func TestFetchUsage(t *testing.T) {
 		{"-proxy", "http://127.0.0.1:10809"},
 		{"-proxy", "http://127.0.0.1:10809", "-upload", "-1", "https://example.com/"},
 		{"-proxy", "http://127.0.0.1:10809", "-read-timeout", "0s", "https://example.com/"},
+		{"-proxy", "http://127.0.0.1:10809", "-again", "-upload", "1", "https://example.com/"},
 		{"-bogus", "https://example.com/"},
 	} {
 		if code, _, _, stderr := runFetch(t, args...); code != 2 || !strings.Contains(stderr, "usage: xray-entrypoint fetch") {
