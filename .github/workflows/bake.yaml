@@ -73,6 +73,10 @@ jobs:
       - name: Test the crypto census
         run: bash .github/scripts/test-crypto-census.sh
 
+      # S-0007/D-3: publish's attest job builds each index's statement with it.
+      - name: Test the crypto statement
+        run: bash .github/scripts/test-crypto-statement.sh
+
       # Driven by targets, not by directories. Iterating images/*/smoke.sh tests
       # one image per directory, which silently skips any target sharing a
       # directory with another -- every postgres extension variant. A target's

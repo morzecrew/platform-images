@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks crypto-census.py against a fixture rootfs built from synthetic files:
 # Go build info laid out as debug/buildinfo reads it, an OpenSSL and a LibreSSL
-# banner, an ELF that links libssl, a rustls registry path and a JDK release
-# file. See S-0006/D-5 (the facts) and S-0006/D-6 (the policy).
+# banner, an ELF that links libssl, a rustls registry path, a JDK release file
+# and two 64-bit Mach-O files. See S-0006/D-5 (the facts), S-0006/D-6 (the
+# policy) and S-0007/D-1 and D-2 (--warn-expired, Mach-O).
 #
 # Invoked as: test-crypto-census.sh
 set -euo pipefail
@@ -90,6 +91,28 @@ def go_elf(version, godebug, main, aligned=True, truncated=False, decoy=None):
         struct.pack_into("<HH", data, 0x36, 56, 2)
     return bytes(data)
 
+def macho(godebug, main, section=True):
+    # A 64-bit Mach-O: the header, one LC_SEGMENT_64 (__DATA) holding a
+    # __go_buildinfo section_64, then an OpenSSL banner, which the census must
+    # not read from a Mach-O. With the section, another binary's complete
+    # build info sits earlier in the file and claims tlsmlkem=0, so only the
+    # section says which is this binary's. Without it there is no load
+    # command and no decoy, and the whole file is searched.
+    cmd = 72 + 80 if section else 0
+    data = bytearray(b"\xcf\xfa\xed\xfe" + struct.pack("<7I", 0x0100000C, 0, 2, int(section), cmd, 0, 0) + bytes(cmd))
+    data += b"OpenSSL 3.5.9 30 Sep 2026\x00"
+    data += bytes(-len(data) % 16)
+    if section:
+        data += buildinfo("go1.27.4", "tlsmlkem=0", "example.com/embedded")
+        data += bytes(-len(data) % 16)
+    start = len(data)
+    real = buildinfo("go1.27.4", godebug, main)
+    data += real
+    if section:
+        data[32 : 32 + cmd] = struct.pack("<II16sQQQQiiII", 0x19, cmd, b"__DATA", 0, 0, start, len(real), 3, 3, 1, 0) \
+            + struct.pack("<16s16sQQ8I", b"__go_buildinfo", b"__DATA", 0, len(real), start, 4, 0, 0, 0, 0, 0, 0)
+    return bytes(data)
+
 def linker():
     # A minimal ELF64 whose .dynamic names libssl.so.3 and libc.so.6.
     dynstr = b"\x00libssl.so.3\x00libc.so.6\x00"
@@ -120,6 +143,8 @@ only_full = {
     "usr/bin/go-decoy": go_elf("go1.27.4", "tlsmlkem=0", "example.com/decoy", decoy="broken"),
     "usr/bin/go-embeds": go_elf("go1.27.4", "tlsmlkem=0", "example.com/embeds", decoy="whole"),
     "usr/bin/go-sectionless": go_elf("go1.27.4", "tlsmlkem=0", "example.com/bare", decoy="sectionless"),
+    "usr/local/bin/go-macho": macho("tlssecpmlkem=0", "example.com/macho"),
+    "usr/local/bin/go-macho-bare": macho("tlssecpmlkem=0", "example.com/macho-bare", section=False),
     "usr/lib/libcrypto.so.3": ELF64 + bytes(64) + b"OpenSSL 3.5.9 30 Sep 2026\x00",
     "usr/lib/libtls.so": ELF64 + bytes(64) + b"LibreSSL 4.0.0\x00",
     "usr/bin/linker": linker(),
@@ -147,13 +172,14 @@ json.dump({"exceptions": [{"target": t, "path": p, "reason": "fixture", "review_
 PY
 }
 
-# run <name> <expected exit> <rootfs> [census args...]: the report is ${WORK}/<name>.json
+# run <name> <expected exit> <rootfs> [census args...]: the report is
+# ${WORK}/report-<name>.json, apart from the exceptions files a run may share a name with
 run() {
 	local name="$1" want="$2" rootfs="$3"
 	shift 3
 	local rc=0
 	python3 -I "${SCRIPT}" "${rootfs}" --target t --platform linux/amd64 \
-		--out "${WORK}/${name}.json" "$@" >"${WORK}/${name}.out" 2>&1 || rc=$?
+		--out "${WORK}/report-${name}.json" "$@" >"${WORK}/${name}.out" 2>&1 || rc=$?
 	[ "${rc}" = "${want}" ] || { cat "${WORK}/${name}.out" >&2; fail "${name}: exit ${rc}, expected ${want}"; }
 }
 
@@ -165,7 +191,8 @@ r = json.load(open(sys.argv[1]))
 go = {g['path']: g for g in r['go']}
 violations = sorted(v['path'] for v in r['policy']['violations'])
 applied = sorted(e['path'] for e in r['policy']['exceptions_applied'])
-sys.exit(0 if (${3}) else 1)" "${WORK}/${1}.json" || fail "${1}: ${2}"
+expired = sorted(e['path'] for e in r['policy']['expired'])
+sys.exit(0 if (${3}) else 1)" "${WORK}/report-${1}.json" || fail "${1}: ${2}"
 }
 
 # --- S-0006/D-5: the facts --------------------------------------------------
@@ -190,8 +217,12 @@ for cut in truncated unaligned; do
 	check facts "${cut} build info is unknown, never on" \
 		"go['/usr/bin/go-${cut}']['hybrid_kex_default'] == 'unknown' and go['/usr/bin/go-${cut}']['secp_hybrids_default'] == 'unknown' and go['/usr/bin/go-${cut}']['go'] is None"
 done
-check facts "a symlink and a non-ELF file are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 9"
-check facts "the OpenSSL and LibreSSL banners" \
+check facts "a Mach-O's __go_buildinfo section is read, not an earlier build info" \
+	"go['/usr/local/bin/go-macho'] | {} == dict(go['/usr/local/bin/go-macho'], hybrid_kex_default='on', secp_hybrids_default='off', main='example.com/macho')"
+check facts "a Mach-O without the section is searched whole" \
+	"go['/usr/local/bin/go-macho-bare']['secp_hybrids_default'] == 'off' and go['/usr/local/bin/go-macho-bare']['main'] == 'example.com/macho-bare'"
+check facts "a symlink and a file neither ELF nor Mach-O are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 11"
+check facts "the OpenSSL and LibreSSL banners, none read from a Mach-O" \
 	"sorted((x['path'], x['banner']) for x in r['tls_libraries']) == [('/usr/lib/libcrypto.so.3', 'OpenSSL 3.5.9'), ('/usr/lib/libtls.so', 'LibreSSL 4.0.0')]"
 check facts "only the ELF whose NEEDED names libssl links it" "r['ssl_linkers'] == ['/usr/bin/linker']"
 check facts "the rustls crate" "r['rust_tls_crates'] == {'/usr/bin/rusty': ['rustls-0.23.46']}"
@@ -215,7 +246,7 @@ exceptions "${WORK}/expired.json" t:/usr/bin/go-mlkem-off:2000-01-01 t:/usr/bin/
 	t:/usr/bin/go-decoy:2999-12-31 t:/usr/bin/go-embeds:2999-12-31 t:/usr/bin/go-sectionless:2999-12-31
 run expired 1 "${WORK}/full" --exceptions "${WORK}/expired.json"
 check expired "an exception past its date does not apply" \
-	"violations == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-old', '/usr/bin/go-sectionless']"
+	"violations == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-old', '/usr/bin/go-sectionless'] and expired == []"
 
 exceptions "${WORK}/other.json" other:/usr/bin/go-mlkem-off:2999-12-31 other:/usr/bin/go-old:2999-12-31 \
 	other:/usr/bin/go-decoy:2999-12-31 other:/usr/bin/go-embeds:2999-12-31 other:/usr/bin/go-sectionless:2999-12-31
@@ -229,6 +260,20 @@ exceptions "${WORK}/stale.json" t:/usr/bin/gone:2000-01-01
 run stale 1 "${WORK}/clean" --exceptions "${WORK}/stale.json"
 check stale "an exception past its date is a violation even when nothing matches it" "violations == ['/usr/bin/gone']"
 echo "ok: hybrid off fails unless a current exception for the target names the binary"
+
+# --- S-0007/D-1: --warn-expired -----------------------------------------------
+
+run warned 0 "${WORK}/full" --exceptions "${WORK}/expired.json" --warn-expired
+check warned "an exception past its date is recorded as expired, not a violation" \
+	"violations == [] and expired == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-old', '/usr/bin/go-sectionless']"
+grep -q 'WARN: S-0006/D-6: t /usr/bin/go-mlkem-off: its exception.s review date 2000-01-01 has passed' "${WORK}/warned.out" ||
+	fail "the expired exception is not printed as WARN"
+run warned-unnamed 1 "${WORK}/full" --exceptions "${WORK}/other.json" --warn-expired
+check warned-unnamed "hybrid off with no exception still fails" \
+	"violations == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old', '/usr/bin/go-sectionless'] and expired == []"
+run warned-stale 0 "${WORK}/clean" --exceptions "${WORK}/stale.json" --warn-expired
+check warned-stale "an expired exception that matches nothing only warns" "violations == [] and expired == ['/usr/bin/gone']"
+echo "ok: with --warn-expired an expired exception warns, and hybrid off with none still fails"
 
 printf '{"exceptions": [{"target": "t", "path": "/x", "reason": "r"}]}' >"${WORK}/no-date.json"
 run no-date 2 "${WORK}/clean" --exceptions "${WORK}/no-date.json"
