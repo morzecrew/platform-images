@@ -13,7 +13,9 @@ IMAGE="${1:?usage: smoke.sh <image-ref>}"
 ENGINE="${ENGINE:-podman}"
 CTR="smoke-xray-$$"
 WORK="$(mktemp -d)"
-BASE=$((20000 + $$ % 20000))
+# Below the ephemeral range (32768-60999), where an outgoing connection could hold a listener's port.
+# smoke-gateway.sh takes the ports above 22100.
+BASE=$((10000 + $$ % 12000))
 VLESS_PORT=${BASE}
 PROBE_PORT=$((BASE + 1))
 TARGET_PORT=$((BASE + 2))

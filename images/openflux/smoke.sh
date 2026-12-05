@@ -20,7 +20,8 @@ ENGINE="${ENGINE:-podman}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CTR="smoke-openflux-$$"
 WORK="$(mktemp -d)"
-BASE=$((20000 + $$ % 20000))
+# Below the ephemeral range (32768-60999), where an outgoing connection could hold a listener's port.
+BASE=$((10000 + $$ % 20000))
 HTTP_PORT=${BASE} ECHO_PORT=$((BASE + 1)) DIRECT_PORT=$((BASE + 2)) SOCKS_PORT=$((BASE + 3))
 UP_PORT=$((BASE + 4)) TCPONLY_PORT=$((BASE + 5))
 PIDS=()

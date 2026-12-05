@@ -44,8 +44,10 @@ fail() {
 	exit 1
 }
 
-# On loopback, out of smoke.sh's range (20000 up to 40021).
-BASE=$((40100 + $$ % 15000))
+# On loopback, above smoke.sh's range (10000 up to 22030) and below the
+# ephemeral range (32768-60999), where an outgoing connection could hold a
+# listener's port.
+BASE=$((22100 + $$ % 10000))
 TLS=${BASE} EXIT_A=$((BASE + 1)) EXIT_B=$((BASE + 2)) SUB_A=$((BASE + 3)) SUB_B=$((BASE + 4))
 SRV_A=$((BASE + 5)) SRV_B=$((BASE + 6)) RELAY=$((BASE + 7)) RELAY_HY2=$((BASE + 8)) API=$((BASE + 9))
 # The client's inbounds: a device and a way each.
