@@ -227,8 +227,27 @@ jobs:
           done
           bash "${script}" "${ref}"
 
-          # Written only after the smoke test passed, so promote never sees a
-          # digest from a leg that failed part-way.
+          # S-0007/D-1: the census of the digest just smoke-tested, the one
+          # promote will publish, with S-0006/D-6's policy: a Go binary whose
+          # default turns X25519MLKEM768 off and that no exception names fails
+          # the leg. An exception past its review date only warns here, since
+          # failing on it would hold back every image's rebuild at once; pull
+          # requests still fail on it. The tree is made readable first, as in
+          # bake.yaml, so a root-only binary is judged rather than skipped.
+          rootfs="${RUNNER_TEMP}/rootfs"
+          mkdir -p "${rootfs}" /tmp/crypto
+          podman create --name census "${ref}" >/dev/null
+          podman export census | tar -x -C "${rootfs}"
+          podman rm census >/dev/null
+          chmod -R u+rwX "${rootfs}"
+          python3 -I .github/scripts/crypto-census.py "${rootfs}" --target "${TARGET}" \
+            --platform "linux/${ARCH}" --image-id "$(podman image inspect --format '{{.Id}}' "${ref}")" \
+            --exceptions .github/scripts/crypto-exceptions.json --warn-expired \
+            --out "/tmp/crypto/${ARCH}-${TARGET}.json"
+          rm -rf "${rootfs}"
+
+          # Written only after the smoke test and the census passed, so promote
+          # never sees a digest from a leg that failed part-way.
           mkdir -p "/tmp/digests/${ARCH}"
           printf '%s' "${digest}" >"/tmp/digests/${ARCH}/${TARGET}"
 
@@ -239,6 +258,15 @@ jobs:
           path: /tmp/digests/
           if-no-files-found: error
           retention-days: 1
+
+      # For the attest job's statement (S-0007/D-3), so kept past promote.
+      - name: Hand the census report to attest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crypto-${{ matrix.platform.arch }}-${{ matrix.target }}
+          path: /tmp/crypto/
+          if-no-files-found: error
+          retention-days: 7
 
       # xray's darwin manifest (images/xray/README.md, "On a Mac"), the
       # gate's first pass in the arm64 leg, as bake.yaml builds it: pushed by
@@ -277,6 +305,18 @@ jobs:
           tar -C /tmp/xray-darwin/root -cf /tmp/xray-darwin/xray-darwin.tar usr
           printf '%s' "${digest}" >/tmp/xray-darwin/digest/xray
 
+          # S-0007/D-2: the census of the files the Mac will run, after the
+          # tarball took their modes. The darwin manifest's image ID is its
+          # config digest, as Podman's is for a linux one.
+          config="$(docker buildx imagetools inspect --raw "${repo}@${digest}" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["config"]["digest"].removeprefix("sha256:"))')"
+          chmod -R u+rwX /tmp/xray-darwin/root
+          mkdir -p /tmp/crypto-darwin
+          python3 -I .github/scripts/crypto-census.py /tmp/xray-darwin/root --target xray \
+            --platform darwin/arm64 --image-id "${config}" \
+            --exceptions .github/scripts/crypto-exceptions.json --warn-expired \
+            --out /tmp/crypto-darwin/darwin-arm64-xray.json
+
       - name: Hand xray's darwin manifest to the Mac
         if: matrix.target == 'xray' && matrix.platform.arch == 'arm64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -287,6 +327,15 @@ jobs:
             /tmp/xray-darwin/digest/
           if-no-files-found: error
           retention-days: 1
+
+      - name: Hand the darwin census report to attest
+        if: matrix.target == 'xray' && matrix.platform.arch == 'arm64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crypto-darwin-arm64-xray
+          path: /tmp/crypto-darwin/
+          if-no-files-found: error
+          retention-days: 7
 
   # The darwin manifest's smoke test, on a Mac: the files pulled back by
   # digest above, run as smoke-darwin.sh runs them. Only then does promote
@@ -465,6 +514,9 @@ jobs:
   # index has no digest before `imagetools create` pushes it. A failure fails
   # the run, and a consumer verifying the digest refuses it until a re-run of
   # the failed jobs attests it.
+  #
+  # S-0007/D-4: the same job then signs a second statement for the index, the
+  # census report of each platform manifest in it, joined by config digest.
   attest:
     needs: promote
     strategy:
@@ -497,6 +549,57 @@ jobs:
           push-to-registry: true
           # A storage record feeds the organization's Linked Artifacts page,
           # which nothing here reads, and needs artifact-metadata: write.
+          create-storage-record: false
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Collect the census reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: crypto-*-${{ matrix.target }}
+          path: ${{ runner.temp }}/crypto
+          merge-multiple: true
+
+      # S-0007/D-3: each platform manifest of the index the tags name must
+      # match exactly one report, by platform, target and config digest, with
+      # no violation; otherwise nothing is signed. A pattern that also caught
+      # another target's report fails here too, as a report matching nothing.
+      - name: Assemble the crypto statement
+        env:
+          NAME: ${{ matrix.name }}
+          DIGEST: ${{ matrix.digest }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          work="${RUNNER_TEMP}/statement"
+          mkdir -p "${work}"
+          docker buildx imagetools inspect --raw "${NAME}@${DIGEST}" >"${work}/index.json"
+          args=()
+          mapfile -t manifests < <(python3 -c '
+          import json, sys
+          for m in json.load(open(sys.argv[1]))["manifests"]:
+              if m.get("annotations", {}).get("vnd.docker.reference.type") != "attestation-manifest":
+                  print(m["digest"])' "${work}/index.json")
+          for m in "${manifests[@]}"; do
+            docker buildx imagetools inspect --raw "${NAME}@${m}" >"${work}/${m#sha256:}"
+            args+=(--manifest "${m}=${work}/${m#sha256:}")
+          done
+          for report in "${RUNNER_TEMP}"/crypto/*.json; do args+=(--report "${report}"); done
+          python3 -I .github/scripts/crypto-statement.py --index "${work}/index.json" "${args[@]}" \
+            --target "${TARGET}" --out "${RUNNER_TEMP}/crypto-statement.json"
+
+      - name: Attest the index's crypto statement
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ matrix.name }}
+          subject-digest: ${{ matrix.digest }}
+          predicate-type: https://github.com/morzecrew/platform-images/crypto-statement/v1
+          predicate-path: ${{ runner.temp }}/crypto-statement.json
+          push-to-registry: true
           create-storage-record: false
 
   # Scheduled failures are the silent ones -- nobody watches a cron the way

@@ -161,6 +161,29 @@ names it with a reason and a review date that has not passed. A version string
 is not proof that a binary links that library, and neither is proof of what a
 handshake negotiates.
 
+`publish.yaml` runs the same census on each digest it pushes, after the smoke
+test and before promotion, where an exception past its review date warns
+instead of failing. Each promoted index then carries a second signed
+statement ([S-0007](.torve/specs/S-0007/document.yaml)): one report per
+platform, xray's darwin/arm64 included, each tied to its platform manifest by
+the config digest. Check it, and read the Go defaults it records:
+
+```bash
+gh attestation verify oci://ghcr.io/morzecrew/xray@sha256:… \
+  --owner morzecrew \
+  --signer-workflow morzecrew/platform-images/.github/workflows/publish.yaml \
+  --source-ref refs/heads/main \
+  --predicate-type https://github.com/morzecrew/platform-images/crypto-statement/v1 \
+  --format json >verified.json &&
+  jq '.[0].verificationResult.statement.predicate.platforms[] | {platform, go: .report.go}' verified.json
+```
+
+The `&&` keeps a failed verification failing. The statement records what the
+census read in each platform's files, not what a protocol negotiates on the
+wire: the smoke tests show that, and they gate promotion, but they are not
+signed. Its signature is Sigstore's, which is classical. Indexes promoted
+before it was added carry none.
+
 Hybrid key exchange protects the session keys against an attacker who records
 traffic now and breaks the classical exchange later. It is not post-quantum
 authentication: the certificates and the handshake signatures are classical,
