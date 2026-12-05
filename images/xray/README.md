@@ -1279,6 +1279,37 @@ if out=$(/opt/xray/xray-entrypoint fetch -proxy http://reality:10809 "$url"); th
 fi
 ```
 
+## Dial
+
+`xray-entrypoint dial` times a plain TCP connect to a host and port: the
+handshake alone, closed as soon as it completes, with nothing sent. It is
+for a probe that measures its own hop to an entry machine, a server's or a
+relay's address and port, rather than deriving it from a request through the
+tunnel.
+
+```sh
+xray-entrypoint dial [-timeout 3s] [-tries 3] <host>:<port>
+```
+
+- **The target** is a DNS name, an IPv4 address or an IPv6 address in
+  brackets, `[2001:db8::1]:443`. A name is resolved once, before any connect,
+  and the lookup is not counted. Its addresses are taken in Go's order
+  (RFC 6724, a family with no route last), and the first that takes a
+  connect is where each later try starts.
+- **`-tries`** connects are made one after another, with no pause between
+  them. The fastest is printed.
+- **`-timeout`** caps each connect, and the lookup.
+
+It connects directly, never through a proxy: `HTTP_PROXY`, `HTTPS_PROXY`
+and `ALL_PROXY` are not read. On stdout it prints the milliseconds of the
+fastest connect, a whole number. When none succeeds, it exits 1 and says why
+on stderr, such as `dial: 192.0.2.1:443: no answer within 3s, 3 tries`. 2 is
+a usage error.
+
+```sh
+ms=$(/opt/xray/xray-entrypoint dial "$host:$port") || ms=
+```
+
 ## On a Mac
 
 The index holds a `darwin/arm64` manifest beside `linux/amd64` and
@@ -1402,7 +1433,7 @@ and in the healthcheck's output.
 
 ## Other commands
 
-Any first argument other than `run`, `healthcheck`, `fetch`,
+Any first argument other than `run`, `healthcheck`, `fetch`, `dial`,
 `vless-encryption`, `reality-password`, `relay-id`, `hysteria2-pin`,
 `hysteria2-auth` or `gateway-status` goes straight to `xray`, so
 upstream's tools work:
@@ -1474,7 +1505,8 @@ and tzdata current.
 - `patches/`: see [Patches](#patches).
 - `entrypoint/`: `xray-entrypoint`, standard library only, and its tests,
   which cover every seed, client list, proxy and accounts refusal above, and each way
-  a `fetch` can end, against a test server and proxy, and check that every
+  a `fetch` can end, against a test server and proxy, and a `dial`, against a
+  local listener, and check that every
   shape of a gateway's config keeps its three rules that fail closed, and
   that a canary's outbounds are its templates' and its ports the layout
   above. The resolver
