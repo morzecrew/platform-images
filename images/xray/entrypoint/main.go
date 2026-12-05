@@ -6,6 +6,8 @@
 //	xray-entrypoint healthcheck                probe egress through Xray
 //	xray-entrypoint fetch -proxy <url> <url>   time and count one request
 //	                                           through a proxy (fetchcmd.go)
+//	xray-entrypoint dial <host>:<port>         time a direct TCP connect
+//	                                           (dialcmd.go)
 //	xray-entrypoint vless-encryption <seed>    print the client's VLESS encryption
 //	xray-entrypoint reality-password <key>     print the client's REALITY password
 //	xray-entrypoint relay-id <seed> <name> <nonce>
@@ -118,6 +120,9 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "fetch" {
 		os.Exit(fetchCmd(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "dial" {
+		os.Exit(dialCmd(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "relay-id" {
 		os.Exit(relayIDCmd(args[1:]))

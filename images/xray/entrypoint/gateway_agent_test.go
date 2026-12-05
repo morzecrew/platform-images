@@ -18,13 +18,16 @@ import (
 )
 
 // fakeAPI stands in for `xray api` as the agent runs it: the users each
-// inbound holds, the routing, and who is online, with every call kept.
+// inbound holds, the routing, who is online, and what each balancer picks,
+// with every call kept.
 type fakeAPI struct {
 	users   map[string]map[string]string // inbound tag -> email -> id
 	flows   map[string]string            // email -> the flow adu gave it
 	rules   []string                     // the rules' tags, as lsrules lists them
 	last    string                       // the outbound tag of the last rule
 	online  map[string]bool
+	picks   map[string]string // balancer -> the tag leastPing picks, "" for none alive
+	pinned  map[string]string // balancer -> its override, as `xray api bo` sets one
 	calls   []string
 	fail    string // a command that fails
 	ignored bool   // adrules answers ok and changes nothing
@@ -130,6 +133,22 @@ func (f *fakeAPI) api(stdin []byte, args ...string) ([]byte, error) {
 			r.Rules = append(r.Rules, m)
 		}
 		return json.Marshal(r)
+	case "bi":
+		// As Xray prints it with -json: an indented answer per balancer, in
+		// the order asked, each followed by a blank line.
+		if args[1] != "-json" {
+			return nil, errors.New("xray api bi without -json prints a table")
+		}
+		var out []byte
+		for _, name := range args[2:] {
+			type override struct {
+				Target string `json:"target,omitempty"`
+			}
+			b, _ := json.MarshalIndent(map[string]any{"balancer": map[string]any{
+				"override": override{f.pinned[name]}, "principleTarget": map[string][]string{"tag": {f.picks[name]}}}}, "", "    ")
+			out = append(append(out, b...), "\n\n"...)
+		}
+		return out, nil
 	case "statsgetallonlineusers":
 		if len(f.online) == 0 {
 			return []byte("{}\n"), nil
@@ -633,6 +652,84 @@ func TestGatewayRoutingReadBack(t *testing.T) {
 	logs = stderr(t, func() { restart = gatewayRound("", "", nil) })
 	if restart || !strings.Contains(logs, "is not the gateway's: replacing it") || f.last != "block" {
 		t.Errorf("restart %v, logs %q, last %s", restart, logs, f.last)
+	}
+}
+
+// Each group's status names the host of the leg its balancer picks, all
+// groups from one bi call: the override when one is set, else leastPing's;
+// none when Xray names no leg of the group's own, none, with the round and
+// the status as ever, when bi fails, and none in a round that restarts Xray.
+// Through via, a leg is a hop.
+func TestGatewayPicks(t *testing.T) {
+	f, lists, status := gwAgent(t)
+	lists[10901] = struct {
+		code int
+		body string
+	}{200, list(devA + " phone")}
+	f.picks, f.pinned = map[string]string{"a": "a-1", "b": ""}, map[string]string{}
+	f.calls = nil
+	gatewayRound("", "", nil)
+	if n := len(slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return c != "bi" })); n != 1 {
+		t.Errorf("%d bi calls in a round, not one for every group", n)
+	}
+	st := readStatus(t, status)
+	if st.Groups[0].Picked != "a2.example.com" || st.Groups[1].Picked != "" {
+		t.Errorf("picked %q and %q", st.Groups[0].Picked, st.Groups[1].Picked)
+	}
+	if raw, _ := os.ReadFile(status); strings.Count(string(raw), `"picked"`) != 1 {
+		t.Errorf("a group with no pick has the key:\n%s", raw)
+	}
+
+	f.pinned["a"], f.picks["b"] = "a-0", "a-1"
+	gatewayRound("", "", nil)
+	if st := readStatus(t, status); st.Groups[0].Picked != "a1.example.com" || st.Groups[1].Picked != "" {
+		t.Errorf("an override, and another group's leg: picked %q and %q", st.Groups[0].Picked, st.Groups[1].Picked)
+	}
+	var out bytes.Buffer
+	gatewayStatusCmd(&out)
+	if !strings.Contains(out.String(), " ms; picked a1.example.com; 1 devices") || strings.Count(out.String(), "picked") != 1 {
+		t.Errorf("gateway-status:\n%s", out.String())
+	}
+
+	f.fail = "bi"
+	logs := stderr(t, func() { gatewayRound("", "", nil) })
+	if st := readStatus(t, status); st.Groups[0].Picked != "" || st.Error != "" || st.Groups[0].State != "live" || gwNext() != time.Minute || logs != "" {
+		t.Errorf("bi failing: status %+v, next %v, logs %q", st, gwNext(), logs)
+	}
+
+	// phone removed while connected: the round restarts Xray, and asks it
+	// nothing; the next one does.
+	f.fail = ""
+	lists[10901] = struct {
+		code int
+		body string
+	}{200, list()}
+	f.online["phone@a"] = true
+	f.calls = nil
+	stderr(t, func() {
+		if !gatewayRound("", "", nil) {
+			t.Error("no restart for a removed device still connected")
+		}
+	})
+	if st := readStatus(t, status); st.Groups[0].Picked != "" || slices.Contains(f.calls, "bi") {
+		t.Errorf("a restarting round: picked %q, calls %v", st.Groups[0].Picked, f.calls)
+	}
+	gatewayRound("", "", nil)
+	if st := readStatus(t, status); st.Groups[0].Picked != "a1.example.com" {
+		t.Errorf("the round after a restart: picked %q", st.Groups[0].Picked)
+	}
+
+	via := relay1("r1", "0123456789abcdef") + "\n" + strings.ReplaceAll(relay1("r2", "fedcba9876543210"), "r1.example.net", "r2.example.net")
+	if _, _, err := gwSource(t, server1("a", "a1.example.com", clientA), via, ""); err != nil {
+		t.Fatal(err)
+	}
+	gwStates, f.fail, f.picks, f.pinned = map[string]*gwGroupState{}, "", map[string]string{"a": "a-v1"}, nil
+	gatewayPicks(false)
+	if err := writeGatewayStatus(); err != nil {
+		t.Fatal(err)
+	}
+	if st := readStatus(t, status); st.Groups[0].Picked != "r2.example.net" || st.Groups[0].Legs[1].Tag != "a-v1" {
+		t.Errorf("through via: %+v", st.Groups[0])
 	}
 }
 

@@ -788,6 +788,10 @@ second after Xray starts and every `XRAY_GATEWAY_INTERVAL` from then on:
    the lists in memory, tested first as a subscription's is. Every device's
    connections drop. A restart whose config fails is tried again every round
    till it passes. Xray counts nobody online from `127.0.0.1`.
+6. **Each balancer's pick**, from one `bi -json` call for every group
+   (`GetBalancerInfo`): the leg its override names when one is set, else
+   the one `leastPing` picks on the observatory's last probes. A round that
+   restarts Xray skips it.
 
 The agent keeps the lists in memory, gone when the container stops: after a
 start, each group's devices get in once its first round has its list. The
@@ -802,7 +806,7 @@ JSON file, whole, mode 0644, for the relay's tasks:
 ```json
 {"round": "2026-11-27T12:00:00Z",
  "groups": [{"name": "a", "state": "live", "check": "<the checker's id>", "devices": 14, "digest": "3f9a1c2b",
-             "listed": "2026-11-27T11:59:58Z",
+             "listed": "2026-11-27T11:59:58Z", "picked": "a1.example.com",
              "legs": [{"tag": "a-0", "host": "a1.example.com", "probe": 10900, "state": "ok", "ms": 41},
                       {"tag": "a-1", "host": "a2.example.com", "probe": 10901, "state": "down", "error": "503 Service Unavailable"}]}],
  "dropped": ["phone@a, phone@b: one id, once bytes 6 and 7 are zeroed"]}
@@ -811,7 +815,14 @@ JSON file, whole, mode 0644, for the relay's tasks:
 `round` is the last round that reached Xray's API, and `error` what stopped
 a later one, which is tried again 5 seconds on. `digest` is the first 8 hex
 characters of the sha256 of the list as served, `listed` when it was
-fetched, `skipped` its lines left out. The checkers' ids let in only through
+fetched, `skipped` its lines left out. `picked` is the host of the leg the
+group's balancer sends its devices down now, a server's or, with `via`, a
+relay's. It is left out when Xray names none, as when no leg answered the
+observatory yet: the balancer then routes by its fallback, the group's first
+leg, which `picked` does not claim. It is also left out when the call fails,
+which leaves the pick unknown, changes no routing and never fails the round,
+and in a round that restarts Xray, read again the round after. The checkers'
+ids let in only through
 the relay's own entries. Its directory must be writable by 65532: a tmpfs
 the tasks share, with a read-only root.
 
@@ -821,7 +832,7 @@ the tasks share, with a read-only root.
 A health check takes that; a group's state is for the tasks and the metrics.
 
 ```text
-a                live     a1.example.com ok 41 ms, a2.example.com down (503 Service Unavailable); 14 devices, digest 3f9a1c2b, list 42 s old
+a                live     a1.example.com ok 41 ms, a2.example.com down (503 Service Unavailable); picked a1.example.com; 14 devices, digest 3f9a1c2b, list 42 s old
 b                refused  b.example.com refused (no list for this relay (404))
 c                down     c.example.com down (no answer (…)); 6 devices kept from the last list, digest 0d1e2f3a, list 240 s old
 gateway: last round 12 s ago
@@ -1279,6 +1290,38 @@ if out=$(/opt/xray/xray-entrypoint fetch -proxy http://reality:10809 "$url"); th
 fi
 ```
 
+## Dial
+
+`xray-entrypoint dial` times a plain TCP connect to a host and port: the
+handshake alone, closed as soon as it completes, with nothing sent. It is
+for a probe that measures its own hop to an entry machine, a server's or a
+relay's address and port, rather than deriving it from a request through the
+tunnel. As with `fetch`, the binary is static, so such a probe can run it
+from a read-only mount of this image, at `/opt/xray` below.
+
+```sh
+xray-entrypoint dial [-timeout 3s] [-tries 3] <host>:<port>
+```
+
+- **The target** is a DNS name, an IPv4 address or an IPv6 address in
+  brackets, `[2001:db8::1]:443`, its zone kept, `[fe80::1%eth0]:443`. A name
+  is resolved once, before any connect, and the lookup is not counted. Its
+  addresses are taken in Go's order (RFC 6724, a family with no route last),
+  and the first that takes a connect is where each later try starts.
+- **`-tries`** connects are made one after another, with no pause between
+  them. The fastest is printed.
+- **`-timeout`** caps each connect, and the lookup.
+
+It connects directly, never through a proxy: `HTTP_PROXY`, `HTTPS_PROXY`
+and `ALL_PROXY` are not read. On stdout it prints the milliseconds of the
+fastest connect, a whole number. When none succeeds, it exits 1 and says why
+on stderr, such as `dial: 192.0.2.1:443: no answer within 3s, 3 tries`. 2 is
+a usage error.
+
+```sh
+ms=$(/opt/xray/xray-entrypoint dial "$host:$port") || ms=
+```
+
 ## On a Mac
 
 The index holds a `darwin/arm64` manifest beside `linux/amd64` and
@@ -1402,7 +1445,7 @@ and in the healthcheck's output.
 
 ## Other commands
 
-Any first argument other than `run`, `healthcheck`, `fetch`,
+Any first argument other than `run`, `healthcheck`, `fetch`, `dial`,
 `vless-encryption`, `reality-password`, `relay-id`, `hysteria2-pin`,
 `hysteria2-auth` or `gateway-status` goes straight to `xray`, so
 upstream's tools work:
@@ -1474,7 +1517,8 @@ and tzdata current.
 - `patches/`: see [Patches](#patches).
 - `entrypoint/`: `xray-entrypoint`, standard library only, and its tests,
   which cover every seed, client list, proxy and accounts refusal above, and each way
-  a `fetch` can end, against a test server and proxy, and check that every
+  a `fetch` can end, against a test server and proxy, and a `dial`, against a
+  local listener, and check that every
   shape of a gateway's config keeps its three rules that fail closed, and
   that a canary's outbounds are its templates' and its ports the layout
   above. The resolver
@@ -1512,7 +1556,8 @@ and tzdata current.
 - `smoke-gateway.sh`: a gateway end to end, on loopback, with no image but
   this one: a relay in front of two stand-in server groups, each an Xray of
   this image letting the relay in by its derived id, with its own exit and,
-  on the host, a Python stand-in for its internal endpoint. Devices of each group get in
+  on the host, a Python stand-in for its internal endpoint. Each group's
+  balancer is read to pick its leg. Devices of each group get in
   through the API by REALITY and Hysteria2 with no restart, reach their own
   group's exit and subscriptions, and are kept from the internal names; a
   device added gets in; an id two groups share is dropped from both; one

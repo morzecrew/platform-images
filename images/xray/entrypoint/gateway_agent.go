@@ -8,8 +8,9 @@ package main
 // users added and removed, the routing replaced when a prefix changed, then
 // read back. A removed device still connected restarts Xray on a config
 // resolved from the new lists: the API cannot cut a user's open connections,
-// and Hysteria2 takes new requests on one that logged in. Each round's state
-// goes to XRAY_GATEWAY_STATUS, which gateway-status reads.
+// and Hysteria2 takes new requests on one that logged in. Each round's state,
+// with the leg each group's balancer picks, goes to XRAY_GATEWAY_STATUS,
+// which gateway-status reads.
 
 import (
 	"bytes"
@@ -59,6 +60,7 @@ type gwGroupState struct {
 	listed  time.Time
 	skipped int // the list's lines that were not an entry, left out
 	legs    []gwLegStatus
+	picked  string // the host of the leg the group's balancer picks, if Xray names one
 }
 
 type gwLegStatus struct {
@@ -101,6 +103,7 @@ type gwGroupStatus struct {
 	Digest  string        `json:"digest,omitempty"`
 	Listed  time.Time     `json:"listed,omitzero"`
 	Skipped int           `json:"skipped,omitempty"`
+	Picked  string        `json:"picked,omitempty"`
 	Legs    []gwLegStatus `json:"legs"`
 }
 
@@ -183,10 +186,58 @@ func gatewayRound(src, run string, extra []string) bool {
 			restart, gwRestartDue = false, true
 		}
 	}
+	gatewayPicks(restart)
 	if err := writeGatewayStatus(); err != nil {
 		fmt.Fprintf(os.Stderr, "gateway: XRAY_GATEWAY_STATUS could not be written (%v)\n", envconf.Cause(err))
 	}
 	return restart
+}
+
+// gatewayPicks asks Xray's RoutingService which leg each group's balancer
+// picks, every group in one `xray api bi -json`, which prints an answer per
+// balancer in the order asked, and keeps that leg's host: the override's when
+// one is set, as the balancer then routes by it, else leastPing's pick on the
+// observatory's last probes. A group gets none when its answer names no leg
+// of its own, as when no leg is alive, and every group gets none when the
+// call fails, which the round shrugs off. Nor is Xray asked in a round that
+// restarts it: the reload has put the new config's legs in gw, and the Xray
+// still answering would be read against them.
+func gatewayPicks(restarting bool) {
+	names := make([]string, len(gw.groups))
+	for i, g := range gw.groups {
+		names[i] = g.name
+		groupState(g.name).picked = ""
+	}
+	if len(names) == 0 || restarting {
+		return
+	}
+	out, err := xrayAPI(nil, append([]string{"bi", "-json"}, names...)...)
+	if err != nil {
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for _, g := range gw.groups {
+		var r struct {
+			Balancer struct {
+				Override struct {
+					Target string `json:"target"`
+				} `json:"override"`
+				PrincipleTarget struct {
+					Tag []string `json:"tag"`
+				} `json:"principleTarget"`
+			} `json:"balancer"`
+		}
+		if dec.Decode(&r) != nil {
+			return
+		}
+		tag := r.Balancer.Override.Target
+		if tag == "" && len(r.Balancer.PrincipleTarget.Tag) > 0 {
+			tag = r.Balancer.PrincipleTarget.Tag[0]
+		}
+		if i := slices.IndexFunc(g.legs, func(l gwLeg) bool { return l.tag == tag }); i >= 0 {
+			groupState(g.name).picked = g.legs[i].host
+		}
+	}
 }
 
 func gwNext() time.Duration {
@@ -718,7 +769,7 @@ func writeGatewayStatus() error {
 			}
 		}
 		st.Groups = append(st.Groups, gwGroupStatus{Name: g.name, State: s.state, Check: s.check, Devices: devices[g.name],
-			Digest: s.digest, Listed: s.listed, Skipped: s.skipped, Legs: legs})
+			Digest: s.digest, Listed: s.listed, Skipped: s.skipped, Picked: s.picked, Legs: legs})
 	}
 	b, _ := json.MarshalIndent(st, "", "  ")
 	p := img.Get("XRAY_GATEWAY_STATUS")
@@ -775,6 +826,9 @@ func gatewayStatusCmd(w io.Writer) int {
 			legs = append(legs, s)
 		}
 		line := fmt.Sprintf("%-16s %-8s %s", g.Name, g.State, strings.Join(legs, ", "))
+		if g.Picked != "" {
+			line += "; picked " + g.Picked
+		}
 		if !g.Listed.IsZero() {
 			kept := ""
 			if g.State != "live" {

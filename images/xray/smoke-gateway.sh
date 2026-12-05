@@ -316,10 +316,11 @@ refused() {
 status() { "${ENGINE}" exec "${CTR}-relay" /usr/local/bin/xray-entrypoint gateway-status 2>&1 || true; }
 # row <group> <state> <legs>: a group's line, as gateway-status prints it.
 row() { printf '%-16s %-8s %s' "$1" "$2" "$3"; }
-# wait_status <label> <needle>: gateway-status says it within 20 s.
+# wait_status <label> <needle> [seconds]: gateway-status says it within 20 s,
+# or that many.
 wait_status() {
 	local out=""
-	for _ in $(seq 1 20); do
+	for _ in $(seq 1 "${3:-20}"); do
 		out="$(status)"
 		case "${out}" in *"$2"*)
 			echo "ok: $1"
@@ -347,6 +348,10 @@ esac
 code=0
 "${ENGINE}" exec "${CTR}-relay" /usr/local/bin/xray-entrypoint gateway-status >/dev/null 2>&1 || code=$?
 [ "${code}" = 0 ] || fail "gateway-status exited ${code} with every round reaching the API"
+# Each group's balancer picks its one leg once the observatory has probed it:
+# at Xray's start, and again within 30 s should that first probe miss.
+wait_status "a's balancer picks a.test, as Xray's API names it" "; picked a.test" 40
+wait_status "b's balancer picks b.test" "; picked b.test" 40
 
 # Devices added at run time through the API, each to its own group's exit,
 # by REALITY and by Hysteria2, with no restart.
