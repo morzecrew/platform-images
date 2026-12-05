@@ -262,6 +262,10 @@ In the root README's words ([S-0008](../../.torve/specs/S-0008/document.yaml)):
 - The data channel's keys come from the TLS session, through its exporter or
   through key material sent inside it, so they follow the control channel's
   key exchange.
+- A static-key config (`secret`, with no `tls-client`) has no TLS session at
+  all: its keys are the pre-shared key itself, so it has no key exchange and
+  no forward secrecy. OpenVPN 2.6 runs it with a deprecation warning, and 2.7
+  removes it.
 - `tls-crypt`, `tls-crypt-v2` and `tls-auth` wrap the control channel in a
   pre-shared key. That is not a key exchange and has no forward secrecy.
 - Certificates are classical, so a hybrid exchange does not make the peer's

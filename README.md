@@ -141,9 +141,11 @@ version. A proxy leg with nothing to make hybrid takes one of two more words
   ends already hold, so there is no forward secrecy either;
 - **classical**: a key exchange with no hybrid option at the pinned version.
 
-No image requires hybrid key exchange. Each still accepts a peer that
-offers only classical groups, and requiring hybrid is the deployment's
-setting.
+No image requires hybrid key exchange by default. Each TLS server still
+accepts a peer that offers only classical groups, and requiring hybrid is the
+deployment's setting. Two xray protocols an operator turns on are the
+exception: VLESS Encryption has no classical mode, and a REALITY server
+authenticates only a client that shares X25519MLKEM768.
 
 | Image | Leg | By default | Evidence |
 |---|---|---|---|
@@ -163,7 +165,7 @@ setting.
 | openflux | its tunnel, `EncryptionKeyFile` | no key exchange (pre-shared key), and no encryption at all without a key | its source |
 | openflux | WebRTC carriers, DTLS 1.2 | classical | its source |
 | openflux | HTTPS carriers | offer all three hybrid groups | its build info; the services are third parties, so not tested |
-| openvpn | control channel, and the data channel's keys derived from it | offers X25519MLKEM768, and `tls-groups` can require it | negotiated in its smoke test |
+| openvpn | control channel, and the data channel's keys derived from it | offers X25519MLKEM768, and `tls-groups` can require it. A static-key config (`secret`), deprecated in 2.6, has no TLS: no key exchange (pre-shared key) | negotiated in its smoke test; the static key measured for S-0008, not tested in CI |
 | caddy-acmedns, caddy-l4, proxy-warm, rustfs, uv-builder | their TLS listeners and transports | unknown | not tested |
 
 Every bake run uploads one report per target and runner, as the artifact
