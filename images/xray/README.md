@@ -1149,6 +1149,50 @@ Both commands take only an absolute path. Neither a seed nor a key can start
 with `/`, so the secret pasted in place of its path, as `xray x25519 -i` takes
 it, exits 2 with a usage line, and the argument is not repeated.
 
+## Key exchange
+
+What each protocol does for its session keys at Xray 26.11.9
+([S-0008](../../.torve/specs/S-0008/document.yaml)), in the root README's
+words. Key exchange is not authentication: a hybrid exchange under a classical
+certificate or key leaves the peer's identity classical.
+
+- **VLESS Encryption** (`mlkem768x25519plus`) is off unless `decryption` and
+  `encryption` are set. Once on, it has no classical mode: every full handshake
+  runs an ephemeral ML-KEM-768 and an ephemeral X25519. A client with `0rtt`
+  reuses its last full handshake's key until the server's ticket expires, which
+  the server draws from 50 to 100 % of its lifetime (`600s` here), so forward
+  secrecy holds per ticket, not per connection. The server key authenticates:
+  an X25519 key is classical, an ML-KEM-768 key is post-quantum, and the pair
+  [from one seed](#vless-encryption-from-one-seed) is ML-KEM-768.
+- **TLS and QUIC inbounds** (raw, XHTTP, WebSocket, gRPC and HTTPUpgrade with
+  TLS, so Trojan and VLESS over them too, Hysteria2 and HTTP/3) offer
+  X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, and still accept
+  a classical client. `"curvePreferences": ["X25519MLKEM768"]` in
+  `tlsSettings` requires it, and then refuses X25519-only and P-256-only
+  clients. The smoke test runs `xray tls ping` against a TLS inbound.
+- **TLS clients** send the hello their `fingerprint` names. Unset, `chrome`,
+  `firefox` and `safari` share X25519MLKEM768; `ios`, `edge` and `android`
+  offer no hybrid group. `curvePreferences` reaches a client only with
+  `"fingerprint": "unsafe"`, Go's own hello. A gateway's `viaFingerprint`
+  takes any of these.
+- **REALITY** uses the group the target chose for the client's hello, so its
+  session is hybrid only through a target that negotiates X25519MLKEM768.
+  `xray tls ping <target>` prints the group a Chrome hello gets from a target,
+  the one a REALITY session through it will use. The server authenticates only
+  a hello that shares X25519MLKEM768: `ios`, `edge` and `android` cannot
+  connect, and neither can mihomo without `support-x25519mlkem768: true`.
+  REALITY's own authentication is X25519 against the server's key, which is
+  classical. `mldsa65Seed` on the server and `mldsa65Verify` on the client add
+  an ML-DSA-65 signature: post-quantum authentication, with no change to the
+  key exchange.
+- **No key exchange (pre-shared key)**: Shadowsocks 2022 derives its session
+  keys from the pre-shared key and VMess from the user id, so neither has
+  forward secrecy. Trojan has no cryptography of its own, and takes the TLS or
+  REALITY under it.
+- **Classical**: WireGuard, Noise IK with X25519, whose optional
+  `preSharedKey` is mixed in but is not a key exchange, and ECH keys from
+  `xray tls ech`, which are DHKEM(X25519).
+
 ## Healthcheck
 
 `xray-entrypoint healthcheck` sends one `GET XRAY_HEALTHCHECK_URL` through
