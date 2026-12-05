@@ -34,7 +34,7 @@ motivation: |-
   The pieces exist. Measured on 2026-12-05:
 
   - For a digest pulled from ghcr.io, Podman's image ID equals the config digest in that platform manifest. acme-dns:2.0.2 on amd64 gave `0a7a2fc097c9…` both from `podman image inspect --format '{{.Id}}'` and from `imagetools inspect --raw` on the manifest. A report that records the image ID is therefore tied to its manifest by content.
-  - The census reads xray's darwin/arm64 binaries, which are Mach-O 64-bit files (`cffaedfe`), through `go_buildinfo`'s whole-file fallback. Both xray and xray-entrypoint report go1.27.4 with hybrid on. Today `census()` opens only ELF files, so nothing passes them to it.
+  - Called directly on xray's darwin/arm64 binaries, which are Mach-O 64-bit files (`cffaedfe`), the census's `go_buildinfo` reads them through its whole-file fallback, and both xray and xray-entrypoint report go1.27.4 with hybrid on. A census run never reaches them, because `census()` opens only ELF files.
   - `actions/attest` at the pinned v4.2.2 takes `predicate-type` and `predicate-path`, up to 16 MB. `gh attestation verify` takes `--predicate-type`.
 current_state: |-
   - `.github/workflows/publish.yaml` `build` runs one leg per target and linux architecture. Each leg builds with bake, pushed by digest with its tags cleared, then pulls that digest back with Podman and runs `images/<t>/smoke.sh` on it. Only then does it write the digest to the `digest-<arch>-<target>` artifact, retained one day. xray's arm64 leg also builds the darwin/arm64 manifest, unpacks it with BuildKit into `/tmp/xray-darwin/root`, and hands a tarball to the `darwin` job, the manifest's smoke test on macOS.
@@ -45,7 +45,7 @@ current_state: |-
   - cleanup-images' action keeps an index's referrers, which is how S-0005's bundle survives the weekly cleanup.
 goals: |-
   - Every platform manifest of every promoted index has a census report, and one signed statement whose subject is the index digest holds them all.
-  - No index is promoted with a Go binary whose default turns X25519MLKEM768 off without a current exception. This holds for pushes and for scheduled rebuilds.
+  - No index is promoted with a Go binary whose default turns X25519MLKEM768 off and that no exception names. This holds for pushes and for scheduled rebuilds. An exception past its review date fails a pull request and only warns in publish (D-1).
   - A consumer verifies the statement and reads the reports with one `gh attestation verify` command.
 non_goals: |-
   - A post-quantum signature on the statement. It waits for the program's release trust (M2), as S-0006 said.

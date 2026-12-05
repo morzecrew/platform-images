@@ -7,7 +7,7 @@ decisions:
   - .github/workflows/publish.yaml
   - .github/scripts/crypto-census.py
   consequence: a scheduled rebuild that turned a Go binary's hybrid off promotes nothing, and an expired exception warns on the schedule rather than holding back every image's rebuild
-  rationale: Promotion is where an image becomes something a consumer pulls, and pull requests do not cover rebuilds. A binary bake.yaml would refuse is refused by publish.yaml too. Expiry is a review reminder, not a finding about the image, and failing on it there would stop every image at once.
+  rationale: Promotion is where an image becomes something a consumer pulls, and pull requests do not cover rebuilds. A binary with hybrid off and no exception, which bake.yaml refuses, is refused by publish.yaml too. Expiry is a review reminder, not a finding about the image, and failing on it there would stop every image at once.
   cites:
   - S-0006/D-6
   - S-0001/D-6
