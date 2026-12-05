@@ -204,6 +204,14 @@ for _ in $(seq 1 150); do
 	sleep 1
 done
 logged "Initialization Sequence Completed" || fail "the client never connected"
+# S-0008/D-5: the server names the group on its "peer temporary key" line,
+# while the client names none for a hybrid one. Neither end sets tls-groups,
+# so both offer OpenSSL 3.5's defaults.
+group="$("${ENGINE}" logs "${SRV}" 2>&1 | awk '/peer temporary key/')"
+case "${group}" in
+*X25519MLKEM768*) echo "ok: the control channel negotiated X25519MLKEM768 by default" ;;
+*) fail "the server's peer temporary key line names no X25519MLKEM768: ${group:-there is no such line}" ;;
+esac
 [ "$(far)" = far-only ] || fail "the far target did not answer through the tunnel"
 in_client /usr/local/bin/openvpn-entrypoint healthcheck >/dev/null || fail "unhealthy with the tunnel up"
 no_way_out "tunnel up"

@@ -64,6 +64,24 @@ echo '{"name":"phone","negotiate":true,"secret":"<key>","transports":[{"type":"<
   docker run --rm -i ghcr.io/morzecrew/openflux:0.17.1 --make-link -
 ```
 
+## Key exchange
+
+In the root README's words ([S-0008](../../.torve/specs/S-0008/document.yaml)):
+
+- **The tunnel** has no key exchange (pre-shared key). The secret in
+  `EncryptionKeyFile` derives AES-256-GCM keys through scrypt, and upstream
+  claims no forward secrecy. Encryption is optional: without a key file the
+  tunnel is not encrypted at all.
+- **WebRTC carriers** are classical: pion/dtls v3.1.9 speaks DTLS 1.2 with
+  X25519, P-256 and P-384 only.
+- **HTTPS carriers** go through Go 1.27.4's `crypto/tls`, which offers the
+  three hybrid groups by default. The services are third parties, so no test
+  here makes that handshake.
+
+A carrier's DTLS or HTTPS protects only the hop to the carrier, which sees what
+passes through it. Whether the payload is hidden from the carrier rests on the
+tunnel's pre-shared key.
+
 ## Patches
 
 Changes that no release carries yet, applied in the order of their names. Each is dropped once a release

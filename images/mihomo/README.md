@@ -260,7 +260,9 @@ fetch's ClientHello carry an X25519MLKEM768 key share.
 
 A proxy with `client-fingerprint` set sends that browser's hello instead, and
 not every fingerprint offers hybrid. A REALITY proxy offers it only with
-`reality-opts.support-x25519mlkem768: true`. The certificates stay classical,
+`reality-opts.support-x25519mlkem768: true`, and xray 26.x's REALITY server,
+this repository's xray image included, refuses a client whose hello does not
+share it. The certificates stay classical,
 so hybrid key exchange protects session keys against a later quantum attack,
 not a server's identity.
 
