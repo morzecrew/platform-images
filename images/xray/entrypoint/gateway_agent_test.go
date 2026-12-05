@@ -657,8 +657,9 @@ func TestGatewayRoutingReadBack(t *testing.T) {
 
 // Each group's status names the host of the leg its balancer picks, all
 // groups from one bi call: the override when one is set, else leastPing's;
-// none when Xray names no leg of the group's own, and none, with the round
-// and the status as ever, when bi fails. Through via, a leg is a hop.
+// none when Xray names no leg of the group's own, none, with the round and
+// the status as ever, when bi fails, and none in a round that restarts Xray.
+// Through via, a leg is a hop.
 func TestGatewayPicks(t *testing.T) {
 	f, lists, status := gwAgent(t)
 	lists[10901] = struct {
@@ -696,12 +697,34 @@ func TestGatewayPicks(t *testing.T) {
 		t.Errorf("bi failing: status %+v, next %v, logs %q", st, gwNext(), logs)
 	}
 
+	// phone removed while connected: the round restarts Xray, and asks it
+	// nothing; the next one does.
+	f.fail = ""
+	lists[10901] = struct {
+		code int
+		body string
+	}{200, list()}
+	f.online["phone@a"] = true
+	f.calls = nil
+	stderr(t, func() {
+		if !gatewayRound("", "", nil) {
+			t.Error("no restart for a removed device still connected")
+		}
+	})
+	if st := readStatus(t, status); st.Groups[0].Picked != "" || slices.Contains(f.calls, "bi") {
+		t.Errorf("a restarting round: picked %q, calls %v", st.Groups[0].Picked, f.calls)
+	}
+	gatewayRound("", "", nil)
+	if st := readStatus(t, status); st.Groups[0].Picked != "a1.example.com" {
+		t.Errorf("the round after a restart: picked %q", st.Groups[0].Picked)
+	}
+
 	via := relay1("r1", "0123456789abcdef") + "\n" + strings.ReplaceAll(relay1("r2", "fedcba9876543210"), "r1.example.net", "r2.example.net")
 	if _, _, err := gwSource(t, server1("a", "a1.example.com", clientA), via, ""); err != nil {
 		t.Fatal(err)
 	}
 	gwStates, f.fail, f.picks, f.pinned = map[string]*gwGroupState{}, "", map[string]string{"a": "a-v1"}, nil
-	gatewayPicks()
+	gatewayPicks(false)
 	if err := writeGatewayStatus(); err != nil {
 		t.Fatal(err)
 	}

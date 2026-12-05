@@ -186,7 +186,7 @@ func gatewayRound(src, run string, extra []string) bool {
 			restart, gwRestartDue = false, true
 		}
 	}
-	gatewayPicks()
+	gatewayPicks(restart)
 	if err := writeGatewayStatus(); err != nil {
 		fmt.Fprintf(os.Stderr, "gateway: XRAY_GATEWAY_STATUS could not be written (%v)\n", envconf.Cause(err))
 	}
@@ -199,14 +199,16 @@ func gatewayRound(src, run string, extra []string) bool {
 // one is set, as the balancer then routes by it, else leastPing's pick on the
 // observatory's last probes. A group gets none when its answer names no leg
 // of its own, as when no leg is alive, and every group gets none when the
-// call fails, which the round shrugs off.
-func gatewayPicks() {
+// call fails, which the round shrugs off. Nor is Xray asked in a round that
+// restarts it: the reload has put the new config's legs in gw, and the Xray
+// still answering would be read against them.
+func gatewayPicks(restarting bool) {
 	names := make([]string, len(gw.groups))
 	for i, g := range gw.groups {
 		names[i] = g.name
 		groupState(g.name).picked = ""
 	}
-	if len(names) == 0 {
+	if len(names) == 0 || restarting {
 		return
 	}
 	out, err := xrayAPI(nil, append([]string{"bi", "-json"}, names...)...)

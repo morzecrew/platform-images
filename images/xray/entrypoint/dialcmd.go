@@ -47,9 +47,19 @@ func dialCmd(args []string, stdout, stderr io.Writer) int {
 		return usage("-timeout must be above 0 and -tries 1 or more")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	cancel()
+	// An address is taken as it is, its IPv6 zone with it, which the
+	// resolver's answer would drop.
+	var ips []netip.Addr
+	if ip, perr := netip.ParseAddr(host); perr == nil {
+		ips = []netip.Addr{ip}
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+		ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		cancel()
+	}
+	if err == nil && len(ips) == 0 {
+		err = errors.New("no address")
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "dial: %s: %v\n", host, err)
 		return 1

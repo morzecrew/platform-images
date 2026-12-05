@@ -790,7 +790,8 @@ second after Xray starts and every `XRAY_GATEWAY_INTERVAL` from then on:
    till it passes. Xray counts nobody online from `127.0.0.1`.
 6. **Each balancer's pick**, from one `bi -json` call for every group
    (`GetBalancerInfo`): the leg its override names when one is set, else
-   the one `leastPing` picks on the observatory's last probes.
+   the one `leastPing` picks on the observatory's last probes. A round that
+   restarts Xray skips it.
 
 The agent keeps the lists in memory, gone when the container stops: after a
 start, each group's devices get in once its first round has its list. The
@@ -817,9 +818,11 @@ characters of the sha256 of the list as served, `listed` when it was
 fetched, `skipped` its lines left out. `picked` is the host of the leg the
 group's balancer sends its devices down now, a server's or, with `via`, a
 relay's. It is left out when Xray names none, as when no leg answered the
-observatory yet, and when the call fails, which never fails the round. A
-group's balancer falls back to its first leg then, which `picked` does not
-claim. The checkers' ids let in only through
+observatory yet: the balancer then routes by its fallback, the group's first
+leg, which `picked` does not claim. It is also left out when the call fails,
+which leaves the pick unknown, changes no routing and never fails the round,
+and in a round that restarts Xray, read again the round after. The checkers'
+ids let in only through
 the relay's own entries. Its directory must be writable by 65532: a tmpfs
 the tasks share, with a read-only root.
 
@@ -1293,17 +1296,18 @@ fi
 handshake alone, closed as soon as it completes, with nothing sent. It is
 for a probe that measures its own hop to an entry machine, a server's or a
 relay's address and port, rather than deriving it from a request through the
-tunnel.
+tunnel. As with `fetch`, the binary is static, so such a probe can run it
+from a read-only mount of this image, at `/opt/xray` below.
 
 ```sh
 xray-entrypoint dial [-timeout 3s] [-tries 3] <host>:<port>
 ```
 
 - **The target** is a DNS name, an IPv4 address or an IPv6 address in
-  brackets, `[2001:db8::1]:443`. A name is resolved once, before any connect,
-  and the lookup is not counted. Its addresses are taken in Go's order
-  (RFC 6724, a family with no route last), and the first that takes a
-  connect is where each later try starts.
+  brackets, `[2001:db8::1]:443`, its zone kept, `[fe80::1%eth0]:443`. A name
+  is resolved once, before any connect, and the lookup is not counted. Its
+  addresses are taken in Go's order (RFC 6724, a family with no route last),
+  and the first that takes a connect is where each later try starts.
 - **`-tries`** connects are made one after another, with no pause between
   them. The fastest is printed.
 - **`-timeout`** caps each connect, and the lookup.
