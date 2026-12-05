@@ -41,7 +41,7 @@ motivation: |-
 current_state: |-
   - `README.md`'s "Post-quantum key exchange" table has a row "xray, mihomo, openflux | proxy protocols | unknown | not tested", and openvpn sits in the row of untested TLS legs. S-0006/D-1 fixes its words: supported, offered, negotiated, required, unknown.
   - `images/xray/smoke.sh` runs the image's `$vlessDecryption`/`vless-encryption` pair end to end, and checks the client line against `xray mlkem768 -i`. Its REALITY inbound's target is a Python `ssl` server on the runner (around line 487). No step reads a negotiated group.
-  - `images/openvpn/smoke.sh` section 3 runs the image's openvpn as a server (`--verb 3`) and a client in a rig of two Podman networks, and waits for `Initialization Sequence Completed`. It reads no group.
+  - `images/openvpn/smoke.sh` section 3 builds a rig of two networks, with this image's openvpn as the server (`--verb 3`), created but not started. Section 4 checks the client with the server down, and section 5 starts the server and waits for the client's `Initialization Sequence Completed`. No section reads a group.
   - `images/xray/README.md`, `images/openflux/README.md` and `images/openvpn/README.md` say nothing about key exchange. `images/mihomo/README.md` describes the fork, fingerprints and `support-x25519mlkem768` (S-0006/D-10 as amended).
   - The caddy, pgbouncer and mihomo smoke tests already use `postgres:18`'s OpenSSL 3.5 as their TLS peer. The runners' own OpenSSL 3.0 has no ML-KEM.
 goals: |-
@@ -76,7 +76,7 @@ design:
 
     The REALITY check gets a section of its own, so the main REALITY rig keeps its Python target and none of its assertions move. A second REALITY inbound with throwaway keys and `"show": true` takes as its target an OpenSSL 3.5 `s_server -tls1_3 -alpn h2,http/1.1 -groups X25519MLKEM768:X25519` from `postgres:18`, on loopback. A target without ALPN makes every REALITY handshake fail. A client through it must connect, and the inbound's log must say `is using X25519MLKEM768 for TLS' communication: true`.
 
-    `show` prints part of each connection's auth key, so its log never joins the output the secret check scans. It is used here only, and the README does not recommend it.
+    `show` prints the first 16 bytes of each connection's auth key. Here that key comes from keys generated for this section alone, which protect nothing else, so the log may be printed when the check fails. `show` is used here only, and the README does not recommend it.
 - key: openvpn-check
   md: |-
     The rig's server is already this image's openvpn on OpenSSL 3.5.9, and its client offers OpenSSL's default groups. Once the client logs `Initialization Sequence Completed`, the server's log must name `X25519MLKEM768` on its `peer temporary key` line. The check reads the server, because the client prints no group for a hybrid handshake.

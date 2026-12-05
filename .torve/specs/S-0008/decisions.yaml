@@ -31,7 +31,7 @@ decisions:
   - S-0006/D-1
 - id: D-4
   grade: ASSUMED
-  text: '`images/xray/smoke.sh` has a REALITY section of its own: an inbound with throwaway keys and `"show": true`, whose target is `postgres:18`''s `openssl s_server -tls1_3 -alpn h2,http/1.1 -groups X25519MLKEM768:X25519` on loopback, and a client with fingerprint `chrome`. A request through it must succeed, and the inbound''s log must contain `is using X25519MLKEM768 for TLS'' communication: true`. That log is not added to the output the secret check scans, because `show` prints part of each connection''s auth key. The main REALITY rig and its Python target stay as they are.'
+  text: '`images/xray/smoke.sh` has a REALITY section of its own: an inbound with throwaway keys and `"show": true`, whose target is `postgres:18`''s `openssl s_server -tls1_3 -alpn h2,http/1.1 -groups X25519MLKEM768:X25519` on loopback, and a client with fingerprint `chrome`. A request through it must succeed, and the inbound''s log must contain `is using X25519MLKEM768 for TLS'' communication: true`. Those keys are generated for this section alone, so the part of each auth key that `show` prints protects nothing else, and a failing check may print the log. The main REALITY rig and its Python target stay as they are.'
   paths:
   - images/xray/smoke.sh
   consequence: CI shows a REALITY session negotiating X25519MLKEM768 when its target offers it, which the Python target on the runner's OpenSSL 3.0 never could
@@ -40,7 +40,7 @@ decisions:
   - S-0006/D-1
 - id: D-5
   grade: ASSUMED
-  text: '`images/openvpn/smoke.sh`, once the client has logged `Initialization Sequence Completed` in section 3''s rig, asserts that the server''s log contains a `peer temporary key` line naming `X25519MLKEM768`. Neither end sets `tls-groups`.'
+  text: '`images/openvpn/smoke.sh`, in section 5, once the client has logged `Initialization Sequence Completed`, asserts that the server''s log contains a `peer temporary key` line naming `X25519MLKEM768`. Neither end sets `tls-groups`.'
   paths:
   - images/openvpn/smoke.sh
   consequence: an openvpn or OpenSSL update that stopped the control channel negotiating hybrid with its defaults fails CI

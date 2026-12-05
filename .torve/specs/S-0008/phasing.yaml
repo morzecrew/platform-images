@@ -21,7 +21,7 @@ phasing:
 - phase: 2
   title: xray's smoke test reads the negotiated group
   intent: |-
-    In `images/xray/smoke.sh`, add the `xray tls ping` assertion of D-3 against one of the test's TLS inbounds, and the REALITY section of D-4. That section has its own inbound and keys, its `postgres:18` target with ALPN and hybrid groups, a chrome client, and `show` kept out of the secret check's output. Add the target container to the cleanup. Show each new assertion red once, as `tests` describes, before committing. Settles D-3 and D-4.
+    In `images/xray/smoke.sh`, add the `xray tls ping` assertion of D-3 against one of the test's TLS inbounds, and the REALITY section of D-4. That section has its own inbound and keys, its `postgres:18` target with ALPN and hybrid groups, and a chrome client. Add the target container to the cleanup. Show each new assertion red once, as `tests` describes, before committing. Settles D-3 and D-4.
   scope:
   - images/xray/smoke.sh
   acceptance:
@@ -32,7 +32,7 @@ phasing:
 - phase: 3
   title: openvpn's smoke test reads the server's group
   intent: |-
-    In `images/openvpn/smoke.sh`, after section 3's client has connected, assert the server's log names X25519MLKEM768 on its `peer temporary key` line (D-5). Show it red once with `tls-groups X25519` on the server. Settles D-5.
+    In `images/openvpn/smoke.sh`, in section 5, after the client has connected, assert the server's log names X25519MLKEM768 on its `peer temporary key` line (D-5). Show it red once with `tls-groups X25519` on the server. Settles D-5.
   scope:
   - images/openvpn/smoke.sh
   acceptance:
