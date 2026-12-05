@@ -307,8 +307,13 @@ jobs:
 
           # S-0007/D-2: the census of the files the Mac will run, after the
           # tarball took their modes. The darwin manifest's image ID is its
-          # config digest, as Podman's is for a linux one.
-          config="$(docker buildx imagetools inspect --raw "${repo}@${digest}" \
+          # config digest, as Podman's is for a linux one. The digest pushed
+          # names an index, the manifest beside its attestation, so the
+          # manifest is read from it first.
+          manifest="$(docker buildx imagetools inspect --raw "${repo}@${digest}" | python3 -c '
+          import json, sys
+          print(next(m["digest"] for m in json.load(sys.stdin)["manifests"] if m["platform"]["os"] == "darwin"))')"
+          config="$(docker buildx imagetools inspect --raw "${repo}@${manifest}" \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["config"]["digest"].removeprefix("sha256:"))')"
           chmod -R u+rwX /tmp/xray-darwin/root
           mkdir -p /tmp/crypto-darwin

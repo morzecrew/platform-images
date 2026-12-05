@@ -161,8 +161,9 @@ names it with a reason and a review date that has not passed. A version string
 is not proof that a binary links that library, and neither is proof of what a
 handshake negotiates.
 
-`publish.yaml` runs the same census on each digest it pushes, after the smoke
-test and before promotion, where an exception past its review date warns
+`publish.yaml` runs the same census on each digest it pushes, before
+promotion: after the smoke test on linux, and on xray's darwin/arm64 files
+before the Mac runs them. There an exception past its review date warns
 instead of failing. Each promoted index then carries a second signed
 statement ([S-0007](.torve/specs/S-0007/document.yaml)): one report per
 platform, xray's darwin/arm64 included, each tied to its platform manifest by
@@ -182,7 +183,10 @@ The `&&` keeps a failed verification failing. The statement records what the
 census read in each platform's files, not what a protocol negotiates on the
 wire: the smoke tests show that, and they gate promotion, but they are not
 signed. Its signature is Sigstore's, which is classical. Indexes promoted
-before it was added carry none.
+before it was added carry none. The tags move before the statement is
+signed, so if that job fails, the promoted index has no statement until the
+failed job is re-run, which works for the seven days the run keeps its
+reports.
 
 Hybrid key exchange protects the session keys against an attacker who records
 traffic now and breaks the classical exchange later. It is not post-quantum
