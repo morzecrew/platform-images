@@ -334,10 +334,13 @@ echo "ok: no subscription URL in any log, summary or refusal"
 
 # S-0006/D-10: mihomo's TLS is metacubex/tls, a fork of crypto/tls that offers
 # the hybrid groups and reads no GODEBUG. A subscription fetch against an
-# OpenSSL 3.5 s_server -trace must carry an X25519MLKEM768 key share, with
-# GODEBUG asking Go's own TLS for none. The fetch then fails on the self-signed
-# certificate, which does not matter here. postgres:18's OpenSSL, as the caddy
-# and pgbouncer smoke tests use; the runner's OpenSSL 3.0 has no ML-KEM.
+# OpenSSL 3.5 s_server -trace must carry an X25519MLKEM768 key share in its
+# first ClientHello, with GODEBUG asking Go's own TLS for none. Only the first:
+# this server answers a hello sharing X25519 alone with a HelloRetryRequest, and
+# the retried hello's share says nothing about mihomo's default. The fetch then
+# fails on the self-signed certificate, which does not matter here.
+# postgres:18's OpenSSL, as the caddy and pgbouncer smoke tests use; the
+# runner's OpenSSL 3.0 has no ML-KEM.
 TLS_PORT=$((BASE + 3))
 MIXED_PORT=$((BASE + 4))
 "${ENGINE}" run -d --name "${CTR}-tls" --network host --entrypoint sh postgres:18 -c \
@@ -352,11 +355,11 @@ config "${WORK}/tlsconf" "\"https://127.0.0.1:${TLS_PORT}/sub\""
 	-e GODEBUG=multipathtcp=0,tlsmlkem=0,tlssecpmlkem=0 "${IMAGE}" >/dev/null
 hello=""
 for _ in $(seq 1 30); do
-	hello="$("${ENGINE}" logs "${CTR}-tls" 2>&1 | sed -n '/ClientHello/,/ServerHello/p')"
+	hello="$("${ENGINE}" logs "${CTR}-tls" 2>&1 | awk '/ClientHello/{c=1} /ServerHello/{d=1} c && !d')"
 	case "${hello}" in *"NamedGroup: X25519MLKEM768"*) break ;; esac
 	sleep 1
 done
-expect_in "a subscription fetch shares X25519MLKEM768, with GODEBUG tlsmlkem=0" "${hello}" "NamedGroup: X25519MLKEM768"
+expect_in "a subscription fetch's first hello shares X25519MLKEM768, with GODEBUG tlsmlkem=0" "${hello}" "NamedGroup: X25519MLKEM768"
 expect_in "it offers SecP256r1MLKEM768 too" "${hello}" "SecP256r1MLKEM768"
 expect_in "and SecP384r1MLKEM1024" "${hello}" "SecP384r1MLKEM1024"
 
