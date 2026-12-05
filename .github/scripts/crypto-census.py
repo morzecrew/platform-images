@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Static crypto census of one exported image rootfs. See S-0006/D-5 and D-6.
+"""Static crypto census of one exported image rootfs. See S-0006/D-5 and D-6,
+and S-0007/D-1 and D-2.
 
 Reads files and runs none of them. Writes one `morze.crypto-capability.v1`
 JSON document: each Go binary's TLS defaults as its build info records them,
 the OpenSSL and LibreSSL banners each ELF carries, which ELFs link libssl or
-libcrypto, the Rust TLS crates each names, and the JDK `release` file. It
-states facts, never a verdict about quantum safety.
+libcrypto, the Rust TLS crates each names, and the JDK `release` file. From a
+64-bit Mach-O it reads Go build info alone. It states facts, never a verdict
+about quantum safety.
 
 Exits 1 when D-6's policy finds a violation: a Go binary whose default turns
-X25519MLKEM768 off and that no current exception names, or an exception for
-this target past its review date. Exits 2 on a bad argument or exceptions file.
+X25519MLKEM768 off and that no exception names, or an exception for this
+target past its review date.
+With --warn-expired, an exception past its review date is printed as WARN and
+recorded under policy.expired instead, and still covers the binary it names.
+Exits 2 on a bad argument or exceptions file.
 
 usage: crypto-census.py ROOTFS --target T --platform P --out FILE
-                        [--exceptions FILE] [--image-id ID]
+                        [--exceptions FILE] [--image-id ID] [--warn-expired]
 """
 
 import argparse
@@ -25,6 +30,7 @@ import struct
 import sys
 
 GO_MAGIC = b"\xff Go buildinf:"
+MACHO64 = b"\xcf\xfa\xed\xfe"  # MH_MAGIC_64, little-endian
 OPENSSL = re.compile(rb"OpenSSL (\d+\.\d+\.\d+[a-z]?)(?:[-+][\w.]+)? +\d{1,2} [A-Z][a-z]{2} \d{4}")
 LIBRESSL = re.compile(rb"LibreSSL (\d+\.\d+\.\d+)\x00")
 CRATE = re.compile(
@@ -78,8 +84,16 @@ def go_buildinfo(data):
 def go_section(data):
     """The file range debug/buildinfo searches: the ELF's .go.buildinfo
     section, else its first PT_LOAD segment that is writable and not
-    executable. The whole file only when the ELF has neither, or its headers
-    cannot be read."""
+    executable; a Mach-O's __go_buildinfo section. The whole file only when
+    the file has none of those, or its headers cannot be read."""
+    if data[:4] == MACHO64:
+        try:
+            for name, offset, size in macho_sections(data):
+                if name == b"__go_buildinfo":
+                    return offset, offset + size
+        except (struct.error, IndexError, ValueError):
+            pass
+        return 0, len(data)
     try:
         _, _, sections, names = elf_sections(data)
         for section in sections:
@@ -183,6 +197,29 @@ def elf_segments(data):
     return [(kind, flags, offset, size) for kind, offset, _, _, size, _, flags, _ in rows]
 
 
+def macho_sections(data):
+    """A 64-bit little-endian Mach-O's sections as (name, file offset, size),
+    read from its LC_SEGMENT_64 load commands. Raises struct.error, IndexError
+    or ValueError on a file it cannot read."""
+    if data[:4] != MACHO64:
+        raise ValueError("not a 64-bit Mach-O")
+    (ncmds,) = struct.unpack_from("<I", data, 16)
+    sections, off = [], 32
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<II", data, off)
+        if cmd == 0x19:  # LC_SEGMENT_64: 72 bytes, then 80 per section_64
+            (nsects,) = struct.unpack_from("<I", data, off + 64)
+            for n in range(nsects):
+                at = off + 72 + n * 80
+                (size,) = struct.unpack_from("<Q", data, at + 40)
+                (offset,) = struct.unpack_from("<I", data, at + 48)
+                sections.append((data[at : at + 16].rstrip(b"\x00"), offset, size))
+        if cmdsize < 8:
+            raise ValueError("a load command shorter than its header")
+        off += cmdsize
+    return sections
+
+
 def needed(data):
     """An ELF's DT_NEEDED names, read from its section headers; [] when it
     has none or they cannot be read."""
@@ -218,7 +255,7 @@ def census(root):
                     continue
                 with open(full, "rb") as f:
                     head = f.read(4)
-                    if head == b"\x7fELF":
+                    if head in (b"\x7fELF", MACHO64):
                         data = head + f.read()
                     elif name == "release" and report["java"] is None:
                         text = (head + f.read(65536)).decode("utf-8", "replace")
@@ -236,6 +273,8 @@ def census(root):
             info = go_buildinfo(data)
             if info is not None:
                 report["go"].append(go_facts(path, info))
+            if head == MACHO64:  # S-0007/D-2: Go build info alone
+                continue
             banners = {"OpenSSL " + m.decode() for m in OPENSSL.findall(data)}
             banners |= {"LibreSSL " + m.decode() for m in LIBRESSL.findall(data)}
             report["tls_libraries"] += [{"path": path, "banner": b} for b in sorted(banners)]
@@ -258,11 +297,15 @@ def load_exceptions(path):
     return exceptions
 
 
-def policy(target, go, exceptions, today):
-    """S-0006/D-6. Only hybrid_kex_default is read: `unknown` is not `off`."""
+def policy(target, go, exceptions, today, warn_expired=False):
+    """S-0006/D-6. Only hybrid_kex_default is read: `unknown` is not `off`.
+    An exception past its review date is a violation, or with warn_expired
+    (S-0007/D-1) an entry under `expired`; either way it still names its
+    binary, so that binary is not a second violation."""
     mine = [e for e in exceptions if e["target"] == target]
-    violations = [{"path": e["path"], "reason": f"its exception's review date {e['review_by']} has passed"}
-                  for e in mine if e["review_by"] < today]
+    past = [{"path": e["path"], "reason": f"its exception's review date {e['review_by']} has passed"}
+            for e in mine if e["review_by"] < today]
+    violations, expired = ([], past) if warn_expired else (past, [])
     applied = []
     for g in go:
         if g["hybrid_kex_default"] != "off":
@@ -272,7 +315,7 @@ def policy(target, go, exceptions, today):
             violations.append({"path": g["path"], "reason": "its DefaultGODEBUG turns X25519MLKEM768 off, and no exception names it"})
         elif named[0]["review_by"] >= today:
             applied.append({"path": g["path"], "reason": named[0]["reason"], "review_by": named[0]["review_by"].isoformat()})
-    return {"violations": violations, "exceptions_applied": applied}
+    return {"violations": violations, "exceptions_applied": applied, "expired": expired}
 
 
 def main():
@@ -283,6 +326,8 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--exceptions")
     parser.add_argument("--image-id")
+    parser.add_argument("--warn-expired", action="store_true",
+                        help="an exception past its review date warns instead of failing (S-0007/D-1)")
     args = parser.parse_args()
     if not os.path.isdir(args.rootfs):
         parser.error(f"{args.rootfs} is not a directory")
@@ -296,7 +341,7 @@ def main():
     report = {"schema": "morze.crypto-capability.v1", "target": args.target, "platform": args.platform,
               "source_commit": os.environ.get("GITHUB_SHA"), "image_id": args.image_id}
     report |= facts
-    report["policy"] = policy(args.target, facts["go"], exceptions, today)
+    report["policy"] = policy(args.target, facts["go"], exceptions, today, args.warn_expired)
     with open(args.out, "w") as f:
         json.dump(report, f, indent=2)
         f.write("\n")
@@ -306,6 +351,8 @@ def main():
               f" secp_hybrids_default={g['secp_hybrids_default']}")
     for e in report["policy"]["exceptions_applied"]:
         print(f"excepted: {e['path']} until {e['review_by']}: {e['reason']}")
+    for e in report["policy"]["expired"]:
+        print(f"WARN: S-0006/D-6: {args.target} {e['path']}: {e['reason']}")
     for v in report["policy"]["violations"]:
         print(f"FAIL: S-0006/D-6: {args.target} {v['path']}: {v['reason']}")
     return 1 if report["policy"]["violations"] else 0
