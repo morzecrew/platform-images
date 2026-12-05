@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../../schemas/phasing.json
+phasing:
+- phase: 1
+  title: the READMEs state each proxy leg's key exchange
+  intent: |-
+    In `README.md`'s "Post-quantum key exchange" section, add the two words of D-1 and replace the proxy row with one row per measured leg, as D-2 lists. Move openvpn out of the untested row. Add a "Key exchange" section to `images/xray/README.md`, `images/openflux/README.md` and `images/openvpn/README.md`, and the REALITY interop sentence to `images/mihomo/README.md`, with the facts `docs` lists. Settles D-1, D-2 and D-6.
+  scope:
+  - /README.md
+  - images/xray/README.md
+  - images/mihomo/README.md
+  - images/openflux/README.md
+  - images/openvpn/README.md
+  acceptance:
+  - grep -q 'no key exchange (pre-shared key)' README.md
+  - sh -c '! grep -qE "xray, mihomo, openflux \| proxy protocols \| unknown" README.md'
+  - grep -q 'support-x25519mlkem768' images/mihomo/README.md
+  - grep -qi 'key exchange' images/xray/README.md
+  - grep -qi 'forward secrecy' images/openflux/README.md
+  - grep -q 'tls-groups' images/openvpn/README.md
+  character: routine
+- phase: 2
+  title: xray's smoke test reads the negotiated group
+  intent: |-
+    In `images/xray/smoke.sh`, add the `xray tls ping` assertion of D-3 against one of the test's TLS inbounds, and the REALITY section of D-4. That section has its own inbound and keys, its `postgres:18` target with ALPN and hybrid groups, a chrome client, and `show` kept out of the secret check's output. Add the target container to the cleanup. Show each new assertion red once, as `tests` describes, before committing. Settles D-3 and D-4.
+  scope:
+  - images/xray/smoke.sh
+  acceptance:
+  - shellcheck -S error images/xray/smoke.sh
+  - grep -q 'tls ping' images/xray/smoke.sh
+  - 'grep -q "is using X25519MLKEM768 for TLS'' communication: true" images/xray/smoke.sh'
+  character: routine
+- phase: 3
+  title: openvpn's smoke test reads the server's group
+  intent: |-
+    In `images/openvpn/smoke.sh`, after section 3's client has connected, assert the server's log names X25519MLKEM768 on its `peer temporary key` line (D-5). Show it red once with `tls-groups X25519` on the server. Settles D-5.
+  scope:
+  - images/openvpn/smoke.sh
+  acceptance:
+  - shellcheck -S error images/openvpn/smoke.sh
+  - grep -q 'X25519MLKEM768' images/openvpn/smoke.sh
+  character: routine

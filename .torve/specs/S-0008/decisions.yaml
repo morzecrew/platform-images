@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=../../schemas/decisions.json
+decisions:
+- id: D-1
+  grade: ASSUMED
+  text: '`README.md` adds two words to S-0006/D-1''s five. **No key exchange (pre-shared key)** is for a leg whose session keys come from a secret both ends hold, and the README says it has no forward secrecy. **Classical** is for a key exchange with no hybrid option at the pinned version. A leg nobody measured stays unknown. Upstream''s own claims, such as `xray vlessenc`''s "Post-Quantum safe anyway", are not repeated.'
+  paths:
+  - README.md
+  consequence: a reader can tell a leg that cannot be hybrid from one nobody tested, and still finds no image or leg called quantum-safe
+  rationale: '"Unknown" for a measured pre-shared-key protocol is false, and it invites the guess that the protocol might be hybrid.'
+  cites:
+  - S-0006/D-1
+- id: D-2
+  grade: ASSUMED
+  text: '`README.md`''s "Post-quantum key exchange" table has a row per measured proxy leg, replacing "xray, mihomo, openflux | proxy protocols | unknown". xray: VLESS Encryption is hybrid on every full handshake. Its TLS and QUIC inbounds offer all three hybrids and can require them with `curvePreferences`. Its TLS clients offer X25519MLKEM768 with the default, `chrome`, `firefox` and `safari` fingerprints, and not with `ios`, `edge` or `android`. REALITY negotiates hybrid when its target does, and only clients that share X25519MLKEM768 can authenticate. Shadowsocks 2022 and VMess have no key exchange (pre-shared key), and WireGuard is classical. mihomo: its row says a REALITY proxy needs `support-x25519mlkem768: true`. openflux: its tunnel has no key exchange (pre-shared key) and is optional, its WebRTC carriers are classical, and its HTTPS carriers offer hybrid without a test. openvpn: its control channel offers X25519MLKEM768, which `tls-groups` can require, and the data channel follows
+    it. openvpn leaves the row of untested legs.'
+  paths:
+  - README.md
+  consequence: the table states each proxy leg's measured key exchange and which evidence backs it
+  rationale: Measured on 2026-12-05 against the published images and the pinned sources, as `motivation` records.
+  cites:
+  - S-0006/D-1
+  - S-0006/D-10
+- id: D-3
+  grade: ASSUMED
+  text: '`images/xray/smoke.sh` runs `xray tls ping -ip 127.0.0.1 <name>:<port>` inside the image against one of its own TLS inbounds, and asserts that its `TLS Post-Quantum key exchange:` line reads `true (X25519MLKEM768)`, whatever padding separates the two.'
+  paths:
+  - images/xray/smoke.sh
+  consequence: an xray or Go update that stopped its TLS inbounds offering X25519MLKEM768 fails CI
+  rationale: The probe ships in the image and needs no sidecar, and it is the same check the README offers operators.
+  cites:
+  - S-0006/D-1
+- id: D-4
+  grade: ASSUMED
+  text: '`images/xray/smoke.sh` has a REALITY section of its own: an inbound with throwaway keys and `"show": true`, whose target is `postgres:18`''s `openssl s_server -tls1_3 -alpn h2,http/1.1 -groups X25519MLKEM768:X25519` on loopback, and a client with fingerprint `chrome`. A request through it must succeed, and the inbound''s log must contain `is using X25519MLKEM768 for TLS'' communication: true`. That log is not added to the output the secret check scans, because `show` prints part of each connection''s auth key. The main REALITY rig and its Python target stay as they are.'
+  paths:
+  - images/xray/smoke.sh
+  consequence: CI shows a REALITY session negotiating X25519MLKEM768 when its target offers it, which the Python target on the runner's OpenSSL 3.0 never could
+  rationale: REALITY's group is the target's, so only a hybrid target tests it, and a section of its own leaves every passing assertion alone.
+  cites:
+  - S-0006/D-1
+- id: D-5
+  grade: ASSUMED
+  text: '`images/openvpn/smoke.sh`, once the client has logged `Initialization Sequence Completed` in section 3''s rig, asserts that the server''s log contains a `peer temporary key` line naming `X25519MLKEM768`. Neither end sets `tls-groups`.'
+  paths:
+  - images/openvpn/smoke.sh
+  consequence: an openvpn or OpenSSL update that stopped the control channel negotiating hybrid with its defaults fails CI
+  rationale: OpenVPN logs the group only on the server for a hybrid handshake, and the rig's server is already this image.
+  cites:
+  - S-0006/D-1
+- id: D-6
+  grade: ASSUMED
+  text: '`images/xray/README.md` gains a "Key exchange" section, and `images/openflux/README.md` and `images/openvpn/README.md` gain one each, with the facts `docs` lists. `images/mihomo/README.md` adds that xray 26.x''s REALITY server refuses a client without `support-x25519mlkem768: true`. Each separates key exchange from authentication, and none recommends REALITY''s `show` outside a test.'
+  paths:
+  - images/xray/README.md
+  - images/mihomo/README.md
+  - images/openflux/README.md
+  - images/openvpn/README.md
+  consequence: an operator configuring a proxy knows which settings keep hybrid and which drop it
+  rationale: Each of these choices is the operator's, through settings the images already pass through.
+  cites:
+  - S-0006/D-1
