@@ -5,13 +5,13 @@ kind: design
 change:
   type: feat
   scope: ci
-status: draft
+status: accepted
 implementation: none
 depends_on:
 - S-0001
-- S-0005
 - S-0006
-informed_by: []
+informed_by:
+- S-0005
 supersedes: []
 superseded_by: null
 owner: Lev Litvinov

@@ -86,6 +86,13 @@ An image offers hybrid key exchange and never requires it: where its TLS stack s
 - Paths: `README.md`
 - Consequence: a classical-only client keeps connecting to every image after this document, and a deployment that wants hybrid-only must write its own group list
 
+### S-0007/D-5 — `ASSUMED` (each promoted index carries a signed TLS census) — implementation: none
+
+`README.md`'s "Post-quantum key exchange" section says each promoted index carries the census statement and gives the `gh attestation verify` command with `--predicate-type https://github.com/morzecrew/platform-images/crypto-statement/v1`. It says that the statement records what the census read in each platform's files and not what a protocol negotiates, and that its signature is Sigstore's classical one.
+
+- Paths: `README.md`
+- Consequence: a consumer can check a digest's census before pinning it, and does not read the statement as a handshake result or as a PQ signature
+
 <!-- /torve:managed -->
 
 <!-- torve:managed root index — rendered from the corpus; do not edit by hand -->
