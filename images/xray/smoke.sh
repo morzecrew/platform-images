@@ -46,7 +46,7 @@ cleanup() {
 	# One name a call: given a name that does not exist, podman 4.9 removes
 	# none of the others and still exits 0.
 	local ctr
-	for ctr in "${CTR}" "${CTR}-refusal"; do
+	for ctr in "${CTR}" "${CTR}-refusal" "${CTR}-kx" "${CTR}-target"; do
 		"${ENGINE}" rm -f "${ctr}" >/dev/null 2>&1 || true
 	done
 	[ -z "${HTTPD_PID}" ] || kill "${HTTPD_PID}" 2>/dev/null || true
@@ -1157,5 +1157,79 @@ echo "ok: no secret value in any log, summary or refusal"
 
 # Stand-in servers and devices around a relay, on loopback: smoke-gateway.sh.
 ENGINE="${ENGINE}" bash "$(dirname "$0")/smoke-gateway.sh" "${IMAGE}"
+
+# --- 14. hybrid key exchange --------------------------------------------------
+
+# S-0008/D-3 and D-4, in a container of their own: a VLESS + TLS inbound for
+# `xray tls ping`, and a VLESS + REALITY inbound with "show" on, whose target is
+# an OpenSSL 3.5 server offering X25519MLKEM768, reached through a chrome
+# client. postgres:18's OpenSSL, as the caddy and mihomo smoke tests use; the
+# runner's OpenSSL 3.0 has no ML-KEM. A REALITY session uses the group its
+# target chose, and a target without ALPN fails every REALITY handshake. The
+# keys and the id are made here and protect nothing else, so the auth key
+# "show" prints a part of may reach the output when a check fails.
+KX_TLS_PORT=$((BASE + 24))
+KX_REALITY_PORT=$((BASE + 25))
+KX_TARGET_PORT=$((BASE + 26))
+KX_PROBE_PORT=$((BASE + 27))
+"${ENGINE}" run -d --name "${CTR}-target" --network host --entrypoint sh postgres:18 -c \
+	"openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=reality.test -keyout /k -out /c 2>/dev/null &&
+	tail -f /dev/null | openssl s_server -accept 127.0.0.1:${KX_TARGET_PORT} -cert /c -key /k -tls1_3 -alpn h2,http/1.1 -groups X25519MLKEM768:X25519 -www" >/dev/null
+keys="$("${ENGINE}" run --rm "${IMAGE}" x25519)"
+kx_private="$(printf '%s\n' "${keys}" | sed -n 's/^PrivateKey: //p')"
+kx_public="$(printf '%s\n' "${keys}" | sed -n 's/^Password (PublicKey): //p')"
+[ -n "${kx_private}" ] && [ -n "${kx_public}" ] || fail "xray x25519 printed no key pair"
+kx_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+mkdir -p "${WORK}/kx"
+cat >"${WORK}/kx/10-xray.json" <<-EOF
+	{
+	  "inbounds": [
+	    {"tag": "kx-tls", "listen": "127.0.0.1", "port": ${KX_TLS_PORT}, "protocol": "vless",
+	     "settings": {"clients": [{"id": "${kx_id}"}], "decryption": "none"},
+	     "streamSettings": {"network": "raw", "security": "tls",
+	                        "tlsSettings": {"certificates": [{"\$selfSigned": {"seed": "/run/secrets/hy2_seed", "name": "${HY2_NAME}"}}]}}},
+	    {"tag": "kx-reality", "listen": "127.0.0.1", "port": ${KX_REALITY_PORT}, "protocol": "vless",
+	     "settings": {"clients": [{"id": "${kx_id}"}], "decryption": "none"},
+	     "streamSettings": {"network": "raw", "security": "reality",
+	                        "realitySettings": {"show": true, "target": "127.0.0.1:${KX_TARGET_PORT}", "serverNames": ["reality.test"],
+	                                            "privateKey": "${kx_private}", "shortIds": [""]}}},
+	    {"tag": "kx-probe", "listen": "127.0.0.1", "port": ${KX_PROBE_PORT}, "protocol": "http"}
+	  ],
+	  "outbounds": [
+	    {"tag": "direct", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}},
+	    {"tag": "to-kx", "protocol": "vless",
+	     "settings": {"vnext": [{"address": "127.0.0.1", "port": ${KX_REALITY_PORT},
+	                             "users": [{"id": "${kx_id}", "encryption": "none"}]}]},
+	     "streamSettings": {"network": "raw", "security": "reality",
+	                        "realitySettings": {"serverName": "reality.test", "password": "${kx_public}", "shortId": "", "fingerprint": "chrome"}}}
+	  ],
+	  "routing": {"rules": [{"inboundTag": ["kx-probe"], "outboundTag": "to-kx"}]}
+	}
+EOF
+for _ in $(seq 1 60); do
+	case "$("${ENGINE}" logs "${CTR}-target" 2>&1)" in *ACCEPT*) break ;; esac
+	sleep 1
+done
+"${ENGINE}" run -d --name "${CTR}-kx" "${RUN_ARGS[@]}" --read-only --tmpfs /run/xray:rw,mode=1777 \
+	-v "${WORK}/kx:/etc/xray:ro" -v "${WORK}/secrets:/run/secrets:ro" "${IMAGE}" >/dev/null
+logs=""
+for _ in $(seq 1 30); do
+	logs="$("${ENGINE}" logs "${CTR}-kx" 2>&1)"
+	case "${logs}" in *"Xray ${VERSION} started"*) break ;; esac
+	sleep 1
+done
+expect_in "the key exchange rig starts" "${logs}" "Xray ${VERSION} started"
+
+# Two handshakes: the first, without SNI, does not verify the certificate, so
+# it is the one a self-signed inbound completes. A tab writer pads its line.
+ping="$("${ENGINE}" run --rm --network host "${IMAGE}" tls ping -ip 127.0.0.1 "${HY2_NAME}:${KX_TLS_PORT}" 2>&1)"
+pq="$(printf '%s\n' "${ping}" | sed -n 's/^TLS Post-Quantum key exchange:[[:space:]]*//p')"
+[ "${pq%%$'\n'*}" = "true (X25519MLKEM768)" ] ||
+	fail "xray tls ping did not negotiate X25519MLKEM768 with a TLS inbound: ${pq%%$'\n'*}"
+echo "ok: xray tls ping negotiates X25519MLKEM768 with a TLS inbound"
+
+[ "$(via "${KX_PROBE_PORT}")" = 200 ] || fail "the chrome client did not get through REALITY to the target"
+expect_in "the REALITY session uses X25519MLKEM768, the group its target chose" \
+	"$("${ENGINE}" logs "${CTR}-kx" 2>&1)" "is using X25519MLKEM768 for TLS' communication: true"
 
 echo "PASS: xray smoke (${IMAGE})"

@@ -134,9 +134,18 @@ Each TLS leg of each image is described in four words
 - **required**: nothing else is accepted.
 
 A leg nobody has tested is **unknown**, never inferred from a library
-version. No image requires hybrid key exchange. Each still accepts a peer that
-offers only classical groups, and requiring hybrid is the deployment's
-setting.
+version. A proxy leg with nothing to make hybrid takes one of two more words
+([S-0008](.torve/specs/S-0008/document.yaml)):
+
+- **no key exchange (pre-shared key)**: session keys come from a secret both
+  ends already hold, so there is no forward secrecy either;
+- **classical**: a key exchange with no hybrid option at the pinned version.
+
+No image requires hybrid key exchange by default. Each TLS server still
+accepts a peer that offers only classical groups, and requiring hybrid is the
+deployment's setting. Two xray protocols an operator turns on are the
+exception: VLESS Encryption has no classical mode, and a REALITY server
+authenticates only a client that shares X25519MLKEM768.
 
 | Image | Leg | By default | Evidence |
 |---|---|---|---|
@@ -144,11 +153,20 @@ setting.
 | pgbouncer | client and server legs | offers X25519MLKEM768, and cannot require it | client leg negotiated in its smoke test |
 | caddy | HTTPS | offers X25519MLKEM768, and refuses the other two hybrids | negotiated in its smoke test |
 | acme-dns | HTTPS API and ACME client | offers all three hybrid groups | its build info; the build fails without them |
-| mihomo | fetches, the REST API and its TLS, Hysteria2 and TUIC clients, all through its fork `metacubex/tls` | offers all three hybrid groups whatever `GODEBUG` says, and cannot require them | a subscription fetch's key share in its smoke test |
+| mihomo | fetches, the REST API and its TLS, Hysteria2 and TUIC clients, all through its fork `metacubex/tls` | offers all three hybrid groups whatever `GODEBUG` says, and cannot require them. A REALITY proxy offers X25519MLKEM768 only with `support-x25519mlkem768: true`, which xray 26.x's REALITY server needs | a subscription fetch's key share in its smoke test |
 | python-distroless, npm-builder, flyway | clients | offer X25519MLKEM768 | measured for S-0006, not tested in CI |
 | valkey | TLS, which its environment contract does not expose | offers X25519MLKEM768 | measured for S-0006, not tested in CI |
-| xray, mihomo, openflux | proxy protocols | unknown | not tested |
-| caddy-acmedns, caddy-l4, proxy-warm, rustfs, openvpn, uv-builder | their TLS listeners and transports | unknown | not tested |
+| xray | VLESS Encryption | off unless configured, and has no classical mode: every full handshake runs ML-KEM-768 with X25519. A 0-RTT resumption reuses its key until the ticket expires | its smoke test runs the seed pair end to end |
+| xray | TLS and QUIC inbounds | offer all three hybrid groups, and `curvePreferences` can require them | `xray tls ping` negotiates X25519MLKEM768 in its smoke test; QUIC measured for S-0008, not tested in CI |
+| xray | TLS clients | offer X25519MLKEM768 with no fingerprint and with `chrome`, `firefox` and `safari`, not with `ios`, `edge` or `android` | `chrome` in its smoke test; the others measured for S-0008 |
+| xray | REALITY | negotiates X25519MLKEM768 when its target does. Only a client that shares X25519MLKEM768 authenticates | negotiated against an OpenSSL 3.5 target in its smoke test |
+| xray | Shadowsocks 2022, VMess | no key exchange (pre-shared key) | its source |
+| xray | WireGuard | classical | its source |
+| openflux | its tunnel, `EncryptionKeyFile` | no key exchange (pre-shared key), and no encryption at all without a key | its source |
+| openflux | WebRTC carriers, DTLS 1.2 | classical | its source |
+| openflux | HTTPS carriers | offer all three hybrid groups | its build info; the services are third parties, so not tested |
+| openvpn | control channel, and the data channel's keys derived from it | offers X25519MLKEM768, and `tls-groups` can require it. A static-key config (`secret`), deprecated in 2.6, has no TLS: no key exchange (pre-shared key) | negotiated in its smoke test; the static key measured for S-0008, not tested in CI |
+| caddy-acmedns, caddy-l4, proxy-warm, rustfs, uv-builder | their TLS listeners and transports | unknown | not tested |
 
 Every bake run uploads one report per target and runner, as the artifact
 `crypto-capabilities-<target>-<runner>`. It names each Go binary's TLS

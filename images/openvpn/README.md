@@ -246,6 +246,31 @@ Arguments other than `run` and `healthcheck` go to openvpn as they are:
 `openvpn-entrypoint --version`, or server mode, as the smoke test's stand-in
 server runs it. The kill switch is the `run` command's alone.
 
+## Key exchange
+
+In the root README's words ([S-0008](../../.torve/specs/S-0008/document.yaml)):
+
+- OpenVPN sets TLS groups only when `tls-groups` is given, so the control
+  channel offers OpenSSL 3.5's defaults, X25519MLKEM768 among them. Whether it
+  is negotiated is the server's choice: a server on OpenSSL 3.5 or later with
+  its defaults negotiates it. The smoke test checks it between two containers
+  of this image. A server logs `peer temporary key: 768 bits X25519MLKEM768`
+  for a hybrid handshake, while this image as a client logs no group for one,
+  and `253 bits X25519` for a classical one.
+- `tls-groups X25519MLKEM768` requires it, and a peer offering no hybrid group
+  then fails the handshake. `tls-groups X25519MLKEM768:X25519` prefers it.
+- The data channel's keys come from the TLS session, through its exporter or
+  through key material sent inside it, so they follow the control channel's
+  key exchange.
+- A static-key config (`secret`, with no `tls-client`) has no TLS session at
+  all: its keys are the pre-shared key itself, so it has no key exchange and
+  no forward secrecy. OpenVPN 2.6 runs it with a deprecation warning, and 2.7
+  removes it.
+- `tls-crypt`, `tls-crypt-v2` and `tls-auth` wrap the control channel in a
+  pre-shared key. That is not a key exchange and has no forward secrecy.
+- Certificates are classical, so a hybrid exchange does not make the peer's
+  identity post-quantum.
+
 ## Versions
 
 The tag is Alpine's `openvpn` package version for `ALPINE_VERSION`. Both are
