@@ -239,29 +239,30 @@ not applied. Any other `MIHOMO_*` name the image does not read draws a warning.
 
 ### GODEBUG
 
-The image sets `GODEBUG=multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1`:
+The image sets `GODEBUG=multipathtcp=0`: listeners take no Multipath TCP by
+default. Go 1.24+ turns it on, and on a kernel without the October 2026 fix an
+IPv4 MPTCP listener can be taken over remotely. mihomo's `inbound-mptcp: true`
+still turns it on for its own listeners, so leave that off on such a kernel.
+`GODEBUG` is Go's variable, so an operator who sets their own must keep
+`multipathtcp=0` in it.
 
-- `multipathtcp=0`: listeners take no Multipath TCP by default. Go 1.24+
-  turns it on, and on a kernel without the October 2026 fix an IPv4 MPTCP
-  listener can be taken over remotely. mihomo's `inbound-mptcp: true` still
-  turns it on for its own listeners, so leave that off on such a kernel.
-- `tlsmlkem=1,tlssecpmlkem=1`: hybrid post-quantum key exchange
-  (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024), which upstream's
-  binary turns off in its build (S-0006/D-10). The binary is upstream's, not
-  rebuilt here, so the environment is where the image turns it on.
+`GODEBUG` does not decide mihomo's TLS key exchange. mihomo runs its TLS
+through [`metacubex/tls`](https://github.com/metacubex/tls), its own fork of
+Go's `crypto/tls`. Subscription and rule-provider fetches, the REST API's TLS
+listener and the TLS, Hysteria2 and TUIC clients all use it. The fork offers
+X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 before the classical
+groups, and reads no `GODEBUG`. `tlsmlkem=0` in the binary's build info, from
+upstream's `go 1.20` line, reaches only `crypto/tls`, which mihomo's own code
+uses for no handshake. So hybrid is offered with or without the environment:
+no `GODEBUG` turns it off, and no setting requires it (S-0006/D-10).
+The smoke test sets `GODEBUG=tlsmlkem=0` and still sees a subscription
+fetch's ClientHello carry an X25519MLKEM768 key share.
 
-The hybrid keys reach mihomo's standard-library TLS: subscription and
-rule-provider fetches, DoH, and the other HTTPS clients it builds on Go's
-`crypto/tls`. They don't reach its proxy protocols, which run their own TLS
-and key exchanges. The legacy TLS settings upstream's build keeps
-(`tls10server`, `tls3des`, `tlsrsakex`, `tlssha1`) are left as they are. The
-certificates stay classical, so hybrid key exchange protects session keys
-against a later quantum attack, not a server's identity.
-
-`GODEBUG` is Go's variable, so setting it replaces the whole value. An
-operator who sets their own must keep all three keys, or mihomo goes back to
-classical-only key exchange and MPTCP listeners without a word. The smoke
-test asserts the image's environment carries all three.
+A proxy with `client-fingerprint` set sends that browser's hello instead, and
+not every fingerprint offers hybrid. A REALITY proxy offers it only with
+`reality-opts.support-x25519mlkem768: true`. The certificates stay classical,
+so hybrid key exchange protects session keys against a later quantum attack,
+not a server's identity.
 
 ### Startup summary
 

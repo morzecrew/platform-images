@@ -144,7 +144,7 @@ setting.
 | pgbouncer | client and server legs | offers X25519MLKEM768, and cannot require it | client leg negotiated in its smoke test |
 | caddy | HTTPS | offers X25519MLKEM768, and refuses the other two hybrids | negotiated in its smoke test |
 | acme-dns | HTTPS API and ACME client | offers all three hybrid groups | its build info; the build fails without them |
-| mihomo | standard-library TLS: fetches, DoH | offers all three hybrid groups, through `GODEBUG` | its smoke test asserts the environment |
+| mihomo | fetches, the REST API and its TLS, Hysteria2 and TUIC clients, all through its fork `metacubex/tls` | offers all three hybrid groups whatever `GODEBUG` says, and cannot require them | a subscription fetch's key share in its smoke test |
 | python-distroless, npm-builder, flyway | clients | offer X25519MLKEM768 | measured for S-0006, not tested in CI |
 | valkey | TLS, which its environment contract does not expose | offers X25519MLKEM768 | measured for S-0006, not tested in CI |
 | xray, mihomo, openflux | proxy protocols | unknown | not tested |
