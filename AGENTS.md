@@ -93,6 +93,20 @@ An image offers hybrid key exchange and never requires it: where its TLS stack s
 - Paths: `README.md`
 - Consequence: a consumer can check a digest's census before pinning it, and does not read the statement as a handshake result or as a PQ signature
 
+### S-0008/D-1 — `ASSUMED` (proxy key exchanges are stated, and three are tested) — implementation: none
+
+`README.md` adds two words to S-0006/D-1's five. **No key exchange (pre-shared key)** is for a leg whose session keys come from a secret both ends hold, and the README says it has no forward secrecy. **Classical** is for a key exchange with no hybrid option at the pinned version. A leg nobody measured stays unknown. Upstream's own claims, such as `xray vlessenc`'s "Post-Quantum safe anyway", are not repeated.
+
+- Paths: `README.md`
+- Consequence: a reader can tell a leg that cannot be hybrid from one nobody tested, and still finds no image or leg called quantum-safe
+
+### S-0008/D-2 — `ASSUMED` (proxy key exchanges are stated, and three are tested) — implementation: none
+
+`README.md`'s "Post-quantum key exchange" table has a row per measured proxy leg, replacing "xray, mihomo, openflux | proxy protocols | unknown". xray: VLESS Encryption is hybrid on every full handshake. Its TLS and QUIC inbounds offer all three hybrids and can require them with `curvePreferences`. Its TLS clients offer X25519MLKEM768 with the default, `chrome`, `firefox` and `safari` fingerprints, and not with `ios`, `edge` or `android`. REALITY negotiates hybrid when its target does, and only clients that share X25519MLKEM768 can authenticate. Shadowsocks 2022 and VMess have no key exchange (pre-shared key), and WireGuard is classical. mihomo: its row says a REALITY proxy needs `support-x25519mlkem768: true`. openflux: its tunnel has no key exchange (pre-shared key) and is optional, its WebRTC carriers are classical, and its HTTPS carriers offer hybrid without a test. openvpn: its control channel offers X25519MLKEM768, which `tls-groups` can require, and the data channel follows it. openvpn leaves the row of untested legs.
+
+- Paths: `README.md`
+- Consequence: the table states each proxy leg's measured key exchange and which evidence backs it
+
 <!-- /torve:managed -->
 
 <!-- torve:managed root index — rendered from the corpus; do not edit by hand -->
@@ -109,9 +123,11 @@ and invariants that govern it. `torve spec show S-NNNN/D-n`, `torve spec paths`
 - `images/caddy/rootfs/` — 3 decision(s)
 - `images/flyway/` — 0 decision(s)
 - `images/flyway/rootfs/` — 1 decision(s)
-- `images/mihomo/` — 1 decision(s)
+- `images/mihomo/` — 2 decision(s)
 - `images/mihomo/entrypoint/` — 1 decision(s)
 - `images/npm-builder/` — 1 decision(s)
+- `images/openflux/` — 1 decision(s)
+- `images/openvpn/` — 2 decision(s)
 - `images/pgbouncer/` — 6 decision(s)
 - `images/pgbouncer/rootfs/` — 2 decision(s)
 - `images/postgres/` — 3 decision(s)
@@ -125,6 +141,7 @@ and invariants that govern it. `torve spec show S-NNNN/D-n`, `torve spec paths`
 - `images/uv-builder/rootfs/` — 1 decision(s)
 - `images/valkey/` — 1 decision(s)
 - `images/valkey/rootfs/` — 2 decision(s)
+- `images/xray/` — 3 decision(s)
 - `images/xray/entrypoint/` — 1 decision(s)
 - `shared/` — 1 decision(s)
 - `shared/go/envconf/` — 1 decision(s)

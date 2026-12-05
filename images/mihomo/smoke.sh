@@ -27,7 +27,7 @@ cleanup() {
 	# One name a call: given a name that does not exist, podman 4.9 removes
 	# none of the others and still exits 0.
 	local ctr
-	for ctr in "${CTR}" "${CTR}-refusal"; do
+	for ctr in "${CTR}" "${CTR}-refusal" "${CTR}-tls" "${CTR}-hybrid"; do
 		"${ENGINE}" rm -f "${ctr}" >/dev/null 2>&1 || true
 	done
 	[ -z "${HTTPD_PID}" ] || kill "${HTTPD_PID}" 2>/dev/null || true
@@ -113,15 +113,9 @@ expect_in "the entrypoint is the helper, run by default" "${cfg}" "entrypoint=[/
 expect_in "no VOLUME from upstream" "${cfg}" "volumes=map[]"
 expect_in "no baked HEALTHCHECK" "${cfg}" "healthcheck=<nil>"
 expect_in "SAFE_PATHS defaults to /run/secrets" "${cfg}" "SAFE_PATHS=/run/secrets"
-# S-0006/D-10: the binary's own build turns hybrid key exchange off, and the
-# image's GODEBUG is what turns it back on, so each key is asserted by name.
 godebug="$(printf '%s\n' "${cfg}" | tr ' []' '\n\n\n' | sed -n 's/^GODEBUG=//p')"
-for key in multipathtcp=0 tlsmlkem=1 tlssecpmlkem=1; do
-	case ",${godebug}," in
-	*",${key},"*) echo "ok: GODEBUG carries ${key}" ;;
-	*) fail "GODEBUG is '${godebug}', missing ${key}" ;;
-	esac
-done
+[ "${godebug}" = "multipathtcp=0" ] || fail "GODEBUG is '${godebug}', not multipathtcp=0"
+echo "ok: GODEBUG is multipathtcp=0"
 
 "${ENGINE}" create --name "${CTR}" "${IMAGE}" >/dev/null
 files="$("${ENGINE}" export "${CTR}" | tar -tvf -)"
@@ -335,4 +329,38 @@ for s in "${SECRETS[@]}"; do
 	esac
 done
 echo "ok: no subscription URL in any log, summary or refusal"
+
+# --- 7. hybrid key exchange ---------------------------------------------------
+
+# S-0006/D-10: mihomo's TLS is metacubex/tls, a fork of crypto/tls that offers
+# the hybrid groups and reads no GODEBUG. A subscription fetch against an
+# OpenSSL 3.5 s_server -trace must carry an X25519MLKEM768 key share in its
+# first ClientHello, with GODEBUG asking Go's own TLS for none. Only the first:
+# this server answers a hello sharing X25519 alone with a HelloRetryRequest, and
+# the retried hello's share says nothing about mihomo's default. The fetch then
+# fails on the self-signed certificate, which does not matter here.
+# postgres:18's OpenSSL, as the caddy and pgbouncer smoke tests use; the
+# runner's OpenSSL 3.0 has no ML-KEM.
+TLS_PORT=$((BASE + 3))
+MIXED_PORT=$((BASE + 4))
+"${ENGINE}" run -d --name "${CTR}-tls" --network host --entrypoint sh postgres:18 -c \
+	"openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=smoke -keyout /k -out /c 2>/dev/null && tail -f /dev/null | openssl s_server -accept 127.0.0.1:${TLS_PORT} -cert /c -key /k -trace" >/dev/null
+for _ in $(seq 1 60); do
+	"${ENGINE}" logs "${CTR}-tls" 2>&1 | grep -q ACCEPT && break
+	sleep 1
+done
+config "${WORK}/tlsconf" "\"https://127.0.0.1:${TLS_PORT}/sub\""
+"${ENGINE}" run -d --name "${CTR}-hybrid" "${RUN_ARGS[@]}" \
+	-v "${WORK}/tlsconf:/etc/mihomo:ro" -v "${WORK}/secrets:/run/secrets:ro" \
+	-e GODEBUG=multipathtcp=0,tlsmlkem=0,tlssecpmlkem=0 "${IMAGE}" >/dev/null
+hello=""
+for _ in $(seq 1 30); do
+	hello="$("${ENGINE}" logs "${CTR}-tls" 2>&1 | awk '/ClientHello/{c=1} /ServerHello/{d=1} c && !d')"
+	case "${hello}" in *"NamedGroup: X25519MLKEM768"*) break ;; esac
+	sleep 1
+done
+expect_in "a subscription fetch's first hello shares X25519MLKEM768, with GODEBUG tlsmlkem=0" "${hello}" "NamedGroup: X25519MLKEM768"
+expect_in "it offers SecP256r1MLKEM768 too" "${hello}" "SecP256r1MLKEM768"
+expect_in "and SecP384r1MLKEM1024" "${hello}" "SecP384r1MLKEM1024"
+
 echo "PASS: mihomo smoke (${IMAGE})"

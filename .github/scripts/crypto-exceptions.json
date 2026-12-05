@@ -3,7 +3,7 @@
     {
       "target": "mihomo",
       "path": "/usr/local/bin/mihomo",
-      "reason": "Upstream's binary, copied unchanged, whose build turns hybrid key exchange off (tlsmlkem=0). The image's GODEBUG turns it on at runtime (S-0006/D-10), which build info cannot show.",
+      "reason": "Upstream's binary, copied unchanged, whose build info turns hybrid off for crypto/tls (tlsmlkem=0). Its handshakes run through metacubex/tls, a fork that offers the three hybrid groups and reads no GODEBUG (S-0006/D-10), which build info cannot show.",
       "review_by": "2027-06-04"
     },
     {
