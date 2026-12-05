@@ -86,8 +86,11 @@ design:
     gh attestation verify oci://ghcr.io/morzecrew/xray@sha256:… --owner morzecrew \
       --signer-workflow morzecrew/platform-images/.github/workflows/publish.yaml --source-ref refs/heads/main \
       --predicate-type https://github.com/morzecrew/platform-images/crypto-statement/v1 --format json \
-      | jq '.[0].verificationResult.statement.predicate.platforms[] | {platform, go: .report.go}'
+      >verified.json &&
+      jq '.[0].verificationResult.statement.predicate.platforms[] | {platform, go: .report.go}' verified.json
     ```
+
+    The `&&` keeps a failed verification failing: piped straight into `jq`, empty input would let the whole command exit 0.
 
     The statement says what the census read in each platform's files: Go defaults, libssl links, banners, Rust crates, the JDK. It does not say what any protocol negotiates on the wire. The smoke tests show that, and they gate promotion, but they are not signed.
 tests: |-
