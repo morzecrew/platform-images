@@ -44,7 +44,7 @@ fail() {
 	exit 1
 }
 
-# On loopback, above smoke.sh's range (10000 up to 22030) and below the
+# On loopback, above smoke.sh's range (16000 up to 22030) and below the
 # ephemeral range (32768-60999), where an outgoing connection could hold a
 # listener's port.
 BASE=$((22100 + $$ % 10000))
