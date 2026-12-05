@@ -184,18 +184,27 @@ decisions:
   - id: D-10
     grade: ASSUMED
     text: >-
-      `images/mihomo/Dockerfile`'s runtime `ENV GODEBUG` is `multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1`,
-      and leaves the legacy TLS keys upstream's binary turns on as they are. `images/mihomo/smoke.sh`
-      asserts the image's `Config.Env` carries all three keys. `images/mihomo/README.md`
-      says the setting reaches mihomo's standard-library TLS, not its proxy protocols,
-      and that an operator's own `GODEBUG` must keep the three keys.
+      `images/mihomo/Dockerfile`'s runtime `ENV GODEBUG` is `multipathtcp=0` and sets
+      no TLS key: mihomo runs its TLS through `metacubex/tls`, its fork of `crypto/tls`,
+      which offers X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 before
+      the classical groups and reads no `GODEBUG`. The build info's `tlsmlkem=0` reaches
+      only `crypto/tls`, which mihomo's own code uses for no handshake. `images/mihomo/smoke.sh`
+      points a subscription provider at an OpenSSL 3.5 `s_server -trace`, with `GODEBUG=multipathtcp=0,tlsmlkem=0,tlssecpmlkem=0`
+      set, and asserts the ClientHello offers all three hybrid groups with an X25519MLKEM768
+      key share. `images/mihomo/README.md` says hybrid comes from the fork, that neither
+      the image nor an operator can turn it off or require it, and that `client-fingerprint`
+      and a REALITY proxy's `support-x25519mlkem768` change what a proxy's hello offers.
     paths: [images/mihomo/Dockerfile, images/mihomo/smoke.sh, images/mihomo/README.md]
     consequence: >-
-      mihomo's HTTPS fetches and DoH offer hybrid groups without rebuilding upstream's
-      binary, and an operator `GODEBUG` that drops the keys silently turns it back
-      off
+      mihomo's fetches, REST API and TLS clients offer hybrid groups whatever `GODEBUG`
+      says, and nothing the image or an operator sets turns that off or requires it
     rationale: >-
-      The binary is upstream's, so the environment is the only place this repository
-      can change its defaults. The owner settled Q-1 that way, without raising it
-      upstream.
+      Measured on 2026-12-05: with the image's `tlsmlkem=1`, with `multipathtcp=0` alone
+      and with `tlsmlkem=0`, a subscription fetch's ClientHello offered the same three
+      hybrid groups and an X25519MLKEM768 key share. In mihomo's tree only
+      `transport/vless/vision/vision.go` imports `crypto/tls`, for a type switch, and
+      `metacubex/tls` v0.1.9's `curvePreferences` reads no `GODEBUG`. The keys the
+      first text set were inert. The owner settled Q-1 by leaving the binary upstream's,
+      and that stands.
     cites: [D-1, D-6]
+    fingerprint: c23cd6e9daa44a30/25e2d3975963f6d6

@@ -4,8 +4,6 @@ amendments:
     at: '2026-12-04T22:02:51Z'
     title: >-
       the census counts a hybrid group only from the Go release that added it
-    md: |-
-      Go's own table (`internal/godebugs`) has `tlsmlkem` changing in Go 1.24 and `tlssecpmlkem` in Go 1.26. A binary built with an older Go has no `tlsmlkem=0` in its `DefaultGODEBUG` because it has no ML-KEM at all, so the GODEBUG rule alone would have reported it `on`. The census reports it `off`, and D-6 fails it. No image is built with a Go older than 1.24 today: the oldest is the postgres base's gosu, at 1.24.6. The census also lists the files it cannot read, so a binary only root can read is not skipped without a word, and bake.yaml makes the exported tree readable before the census runs.
     changes:
       - subject: D-5
         field: text
@@ -41,3 +39,51 @@ amendments:
       - subject: D-5
         field: fingerprint
         after: a4744c53c19c092f/485b117bc2f9bf2b
+    md: >-
+      Go's own table (`internal/godebugs`) has `tlsmlkem` changing in Go 1.24 and
+      `tlssecpmlkem` in Go 1.26. A binary built with an older Go has no `tlsmlkem=0`
+      in its `DefaultGODEBUG` because it has no ML-KEM at all, so the GODEBUG rule
+      alone would have reported it `on`. The census reports it `off`, and D-6 fails
+      it. No image is built with a Go older than 1.24 today: the oldest is the postgres
+      base's gosu, at 1.24.6. The census also lists the files it cannot read, so a
+      binary only root can read is not skipped without a word, and bake.yaml makes
+      the exported tree readable before the census runs.
+  - id: A-2
+    at: '2026-12-05T00:23:47Z'
+    title: mihomo's TLS is a fork that ignores GODEBUG
+    md: |-
+      D-10 assumed mihomo's TLS was Go's `crypto/tls`, so that the image's `GODEBUG=tlsmlkem=1,tlssecpmlkem=1` would turn hybrid on where upstream's build turned it off. It is not. mihomo 1.19.34 runs its fetches, its REST API listener and its TLS, Hysteria2 and TUIC clients through `metacubex/tls`, a backport of Go 1.26's `crypto/tls` whose default groups start with the three hybrids and which reads no `GODEBUG`. Measured: a subscription fetch's ClientHello was identical with the image's keys, without them, and with `tlsmlkem=0`. The keys are dropped, the smoke test asserts the handshake itself with `tlsmlkem=0` set, and the README, the root table and the census exception's reason say where hybrid comes from. Found while researching the proxy protocols S-0006 left out of scope.
+    changes:
+      - subject: D-10
+        field: text
+        before: >-
+          `images/mihomo/Dockerfile`'s runtime `ENV GODEBUG` is `multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1`,
+          and leaves the legacy TLS keys upstream's binary turns on as they are. `images/mihomo/smoke.sh`
+          asserts the image's `Config.Env` carries all three keys. `images/mihomo/README.md`
+          says the setting reaches mihomo's standard-library TLS, not its proxy protocols,
+          and that an operator's own `GODEBUG` must keep the three keys.
+        after: >-
+          `images/mihomo/Dockerfile`'s runtime `ENV GODEBUG` is `multipathtcp=0` and
+          sets no TLS key: mihomo runs its TLS through `metacubex/tls`, its fork of
+          `crypto/tls`, which offers X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024
+          before the classical groups and reads no `GODEBUG`. The build info's `tlsmlkem=0`
+          reaches only `crypto/tls`, which mihomo's own code uses for no handshake.
+          `images/mihomo/smoke.sh` points a subscription provider at an OpenSSL 3.5
+          `s_server -trace`, with `GODEBUG=multipathtcp=0,tlsmlkem=0,tlssecpmlkem=0`
+          set, and asserts the ClientHello offers all three hybrid groups with an
+          X25519MLKEM768 key share. `images/mihomo/README.md` says hybrid comes from
+          the fork, that neither the image nor an operator can turn it off or require
+          it, and that `client-fingerprint` and a REALITY proxy's `support-x25519mlkem768`
+          change what a proxy's hello offers.
+      - subject: D-10
+        field: consequence
+        before: >-
+          mihomo's HTTPS fetches and DoH offer hybrid groups without rebuilding upstream's
+          binary, and an operator `GODEBUG` that drops the keys silently turns it back
+          off
+        after: >-
+          mihomo's fetches, REST API and TLS clients offer hybrid groups whatever `GODEBUG`
+          says, and nothing the image or an operator sets turns that off or requires it
+      - subject: D-10
+        field: fingerprint
+        after: c23cd6e9daa44a30/25e2d3975963f6d6

@@ -51,12 +51,11 @@ FROM gcr.io/distroless/static-debian13:nonroot
 # over remotely. GODEBUG sets only the default: mihomo's inbound-mptcp: true
 # still turns it on for its listeners, so leave that off on such a kernel.
 #
-# S-0006/D-10: upstream's binary keeps its build's TLS defaults, which turn
-# hybrid ML-KEM key exchange off (tlsmlkem=0,tlssecpmlkem=0). It is copied, not
-# built, so this environment is the one place the image can turn it on. It
-# reaches mihomo's standard-library TLS, not its proxy protocols, and an
-# operator's own GODEBUG replaces the whole value (README.md, "Environment").
-ENV GODEBUG=multipathtcp=0,tlsmlkem=1,tlssecpmlkem=1
+# No TLS key here (S-0006/D-10, as amended): mihomo's handshakes run through
+# metacubex/tls, its fork of crypto/tls, which offers the three hybrid ML-KEM
+# groups by default and reads no GODEBUG. The build info's tlsmlkem=0 reaches
+# only crypto/tls, which mihomo's own code uses for no handshake.
+ENV GODEBUG=multipathtcp=0
 
 COPY --from=upstream --chown=0:0 /mihomo /usr/local/bin/mihomo
 # No --chmod: with several sources it applies to the directory it creates
