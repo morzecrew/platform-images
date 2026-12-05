@@ -12,7 +12,9 @@ IMAGE="${1:?usage: smoke.sh <image-ref>}"
 ENGINE="${ENGINE:-podman}"
 CTR="smoke-proxy-warm-$$"
 WORK="$(mktemp -d)"
-BASE=$((20000 + $$ % 20000))
+# Below the ephemeral range (32768-60999), where an outgoing connection could
+# hold a listener's port, and above the default inbounds, 10808 and 10809.
+BASE=$((11000 + $$ % 20000))
 UP_PORT=${BASE}
 TARGET_PORT=$((BASE + 1))
 WARM_PORT=$((BASE + 2))
