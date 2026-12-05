@@ -165,15 +165,17 @@ func fetchAgain(ctx context.Context, client *http.Client, target *url.URL, idle 
 		return 0, err
 	}
 	defer resp.Body.Close()
+	idle.Reset(readTimeout) // the headers came
+	// A status other than 2xx is no measurement: its body is not waited for.
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return 0, errors.New(resp.Status)
+	}
 	if _, err := io.Copy(io.Discard, idleReader{resp.Body, idle, readTimeout}); err != nil {
 		return 0, err
 	}
 	ms := time.Since(start).Milliseconds()
-	switch {
-	case !reused:
+	if !reused {
 		return 0, errors.New("it took a new connection, the first one closed")
-	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return 0, errors.New(resp.Status)
 	}
 	return ms, nil
 }
