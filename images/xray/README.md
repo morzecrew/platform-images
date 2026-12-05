@@ -788,6 +788,9 @@ second after Xray starts and every `XRAY_GATEWAY_INTERVAL` from then on:
    the lists in memory, tested first as a subscription's is. Every device's
    connections drop. A restart whose config fails is tried again every round
    till it passes. Xray counts nobody online from `127.0.0.1`.
+6. **Each balancer's pick**, from one `bi -json` call for every group
+   (`GetBalancerInfo`): the leg its override names when one is set, else
+   the one `leastPing` picks on the observatory's last probes.
 
 The agent keeps the lists in memory, gone when the container stops: after a
 start, each group's devices get in once its first round has its list. The
@@ -802,7 +805,7 @@ JSON file, whole, mode 0644, for the relay's tasks:
 ```json
 {"round": "2026-11-27T12:00:00Z",
  "groups": [{"name": "a", "state": "live", "check": "<the checker's id>", "devices": 14, "digest": "3f9a1c2b",
-             "listed": "2026-11-27T11:59:58Z",
+             "listed": "2026-11-27T11:59:58Z", "picked": "a1.example.com",
              "legs": [{"tag": "a-0", "host": "a1.example.com", "probe": 10900, "state": "ok", "ms": 41},
                       {"tag": "a-1", "host": "a2.example.com", "probe": 10901, "state": "down", "error": "503 Service Unavailable"}]}],
  "dropped": ["phone@a, phone@b: one id, once bytes 6 and 7 are zeroed"]}
@@ -811,7 +814,12 @@ JSON file, whole, mode 0644, for the relay's tasks:
 `round` is the last round that reached Xray's API, and `error` what stopped
 a later one, which is tried again 5 seconds on. `digest` is the first 8 hex
 characters of the sha256 of the list as served, `listed` when it was
-fetched, `skipped` its lines left out. The checkers' ids let in only through
+fetched, `skipped` its lines left out. `picked` is the host of the leg the
+group's balancer sends its devices down now, a server's or, with `via`, a
+relay's. It is left out when Xray names none, as when no leg answered the
+observatory yet, and when the call fails, which never fails the round. A
+group's balancer falls back to its first leg then, which `picked` does not
+claim. The checkers' ids let in only through
 the relay's own entries. Its directory must be writable by 65532: a tmpfs
 the tasks share, with a read-only root.
 
@@ -821,7 +829,7 @@ the tasks share, with a read-only root.
 A health check takes that; a group's state is for the tasks and the metrics.
 
 ```text
-a                live     a1.example.com ok 41 ms, a2.example.com down (503 Service Unavailable); 14 devices, digest 3f9a1c2b, list 42 s old
+a                live     a1.example.com ok 41 ms, a2.example.com down (503 Service Unavailable); picked a1.example.com; 14 devices, digest 3f9a1c2b, list 42 s old
 b                refused  b.example.com refused (no list for this relay (404))
 c                down     c.example.com down (no answer (…)); 6 devices kept from the last list, digest 0d1e2f3a, list 240 s old
 gateway: last round 12 s ago
@@ -1544,7 +1552,8 @@ and tzdata current.
 - `smoke-gateway.sh`: a gateway end to end, on loopback, with no image but
   this one: a relay in front of two stand-in server groups, each an Xray of
   this image letting the relay in by its derived id, with its own exit and,
-  on the host, a Python stand-in for its internal endpoint. Devices of each group get in
+  on the host, a Python stand-in for its internal endpoint. Each group's
+  balancer is read to pick its leg. Devices of each group get in
   through the API by REALITY and Hysteria2 with no restart, reach their own
   group's exit and subscriptions, and are kept from the internal names; a
   device added gets in; an id two groups share is dropped from both; one
