@@ -13,7 +13,11 @@ IMAGE="${1:?usage: smoke.sh <image-ref>}"
 ENGINE="${ENGINE:-podman}"
 CTR="smoke-xray-$$"
 WORK="$(mktemp -d)"
-BASE=$((20000 + $$ % 20000))
+# Below the ephemeral range (32768-60999), where an outgoing connection could
+# hold a listener's port, and above the fixed ports this test and the
+# entrypoint listen on: 10085 to 10811, $gateway's from 10900 and $canary's
+# from 11000 to 15999. smoke-gateway.sh takes the ports from 22100.
+BASE=$((16000 + $$ % 6000))
 VLESS_PORT=${BASE}
 PROBE_PORT=$((BASE + 1))
 TARGET_PORT=$((BASE + 2))

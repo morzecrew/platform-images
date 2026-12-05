@@ -14,7 +14,9 @@ IMAGE="${1:?usage: smoke.sh <image-ref>}"
 ENGINE="${ENGINE:-podman}"
 CTR="smoke-mihomo-$$"
 WORK="$(mktemp -d)"
-BASE=$((20000 + $$ % 20000))
+# Below the ephemeral range (32768-60999), where an outgoing connection could
+# hold a listener's port, and above the default inbounds, 10808 and 10809.
+BASE=$((11000 + $$ % 20000))
 MIXED_PORT=${BASE}
 TARGET_PORT=$((BASE + 1))
 # Where the subscription's one server would be. Nothing listens there.
