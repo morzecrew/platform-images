@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../schemas/phasing.json
+phasing:
+- phase: 1
+  title: the census reads Mach-O, and a statement is assembled
+  intent: |-
+    In `.github/scripts/crypto-census.py`, add `--warn-expired` as D-1 describes, with its cases in `test-crypto-census.sh`. Make `census()` open Mach-O 64-bit files (`cffaedfe`) as well as ELF files, read only Go build info from them, and make `go_section` use their `__go_buildinfo` section before the whole-file fallback. Add Mach-O fixtures to `test-crypto-census.sh`: one with the section and an earlier complete decoy, and one without. Write `.github/scripts/crypto-statement.py` (stdlib only). It takes `--index` (raw index JSON), `--manifest DIGEST=FILE` for each platform manifest's raw JSON, `--report FILE` for each report, `--target` and `--out`, and builds the predicate D-3 describes. Write `.github/scripts/test-crypto-statement.sh` with the cases in `tests`, and run it in bake.yaml's plan job beside `test-crypto-census.sh`. Settles D-1's census half, D-2's census half and D-3.
+  scope:
+  - .github/scripts/crypto-census.py
+  - .github/scripts/test-crypto-census.sh
+  - .github/scripts/crypto-statement.py
+  - .github/scripts/test-crypto-statement.sh
+  - .github/workflows/bake.yaml
+  acceptance:
+  - bash .github/scripts/test-crypto-census.sh
+  - bash .github/scripts/test-crypto-statement.sh
+  - shellcheck -S error .github/scripts/test-crypto-census.sh .github/scripts/test-crypto-statement.sh
+  - grep -q 'test-crypto-statement.sh' .github/workflows/bake.yaml
+  character: routine
+- phase: 2
+  title: publish gates on the census and signs the statement
+  intent: |-
+    In `.github/workflows/publish.yaml`'s `build` job, after the `smoke.sh` run in "Build and smoke-gate" and before the digest is written, export the pulled digest and run the census with `--warn-expired` as D-1 describes. Upload the report as `crypto-<arch>-<target>` (retention seven days). In xray's arm64 leg, run the census on `/tmp/xray-darwin/root` as D-2 describes before the tarball is uploaded, and upload `crypto-darwin-arm64-xray`. In `attest`, add the checkout, the artifact download (`pattern: crypto-*-${{ matrix.target }}`), the `imagetools inspect --raw` reads, the `crypto-statement.py` run and the second `actions/attest` step D-4 describes. Add the verification paragraph to `README.md`'s "Post-quantum key exchange" section (D-5). Settles D-1's and D-2's workflow halves, D-4 and D-5.
+  scope:
+  - .github/workflows/publish.yaml
+  - /README.md
+  acceptance:
+  - grep -q 'crypto-census.py' .github/workflows/publish.yaml
+  - grep -q 'crypto-statement.py' .github/workflows/publish.yaml
+  - 'grep -q ''predicate-type: https://github.com/morzecrew/platform-images/crypto-statement/v1'' .github/workflows/publish.yaml'
+  - grep -q 'crypto-statement/v1' README.md
+  - python3 -c "import yaml; yaml.safe_load(open('.github/workflows/publish.yaml'))"
+  depends_on:
+  - 1
+  character: structural

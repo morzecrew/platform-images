@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../schemas/decisions.json
+decisions:
+- id: D-1
+  grade: ASSUMED
+  text: In `publish.yaml`'s `build` job, each linux leg runs the census on the digest it pulled back, after `smoke.sh` passes and before it writes the digest for promote. It exports `<repo>@<digest>` with `podman create` and `podman export`, and passes `--platform linux/<arch>`, `--image-id` from `podman image inspect`, `.github/scripts/crypto-exceptions.json` and `--warn-expired`. A Go binary with hybrid off and no exception fails the leg, and its digest never reaches promote. With `--warn-expired`, the census prints an exception past its review date as a `WARN:` line and records it under `policy.expired` rather than `policy.violations`, so it does not fail the leg. Without the flag, as in bake.yaml, it is still a violation. The report is uploaded as `crypto-<arch>-<target>`, retained seven days.
+  paths:
+  - .github/workflows/publish.yaml
+  - .github/scripts/crypto-census.py
+  consequence: a scheduled rebuild that turned a Go binary's hybrid off promotes nothing, and an expired exception warns on the schedule rather than holding back every image's rebuild
+  rationale: Promotion is where an image becomes something a consumer pulls, and pull requests do not cover rebuilds. A binary with hybrid off and no exception, which bake.yaml refuses, is refused by publish.yaml too. Expiry is a review reminder, not a finding about the image, and failing on it there would stop every image at once.
+  cites:
+  - S-0006/D-6
+  - S-0001/D-6
+  - S-0001/D-8
+- id: D-2
+  grade: ASSUMED
+  text: 'The census opens Mach-O 64-bit files (magic `cffaedfe`) as well as ELF files. It reads only Go build info from them: `go_section` uses the `__go_buildinfo` section, else the whole file. xray''s arm64 leg in publish.yaml runs the census on the darwin/arm64 files it unpacks, before the tarball goes to the Mac. It passes `--platform darwin/arm64` and an `--image-id` of the darwin manifest''s config digest without `sha256:`, read with `imagetools inspect --raw`, and uploads the report as `crypto-darwin-arm64-xray`.'
+  paths:
+  - .github/scripts/crypto-census.py
+  - .github/workflows/publish.yaml
+  consequence: every platform in xray's index has a report, and a darwin binary with hybrid off fails the arm64 leg
+  rationale: The darwin files are already on the arm64 runner, and Go puts its build info in a named section on Mach-O just as it does on ELF. A darwin-only reader elsewhere would duplicate the census.
+  cites:
+  - S-0006/D-5
+  - S-0001/D-9
+- id: D-3
+  grade: ASSUMED
+  text: '`.github/scripts/crypto-statement.py` builds the predicate for one index. It reads the index''s raw JSON, skips manifests annotated `vnd.docker.reference.type: attestation-manifest`, and reads each other manifest''s config digest. Each of those manifests must match exactly one report on platform (`os/architecture`), target and `image_id` equal to the config digest without `sha256:`, and that report''s policy must list no violation. A missing report, an unmatched report, two reports for one manifest or a violation exits non-zero and writes nothing. The predicate is `{"schema": "morze.crypto-statement.v1", "target", "source_commit", "platforms": [{"platform", "manifest", "config", "report"}]}`, sorted by platform. The schema''s version changes only when the predicate''s shape does.'
+  paths:
+  - .github/scripts/*crypto-statement*
+  consequence: a statement holds a report for every platform of its subject and nothing else, and a report cannot be moved to another image without its config digest changing
+  rationale: The config digest is content-addressed and is already in each report as Podman's image ID, so the binding needs no new field and does not trust artifact names.
+  cites:
+  - S-0006/D-5
+  check: bash .github/scripts/test-crypto-statement.sh
+- id: D-4
+  grade: ASSUMED
+  text: 'The `attest` job gains a checkout with `persist-credentials: false`, downloads the `crypto-*-<target>` artifacts, runs `crypto-statement.py`, and signs its output with a second `actions/attest` step at the same pin. That step has `subject-name` and `subject-digest` of the index, `predicate-type: https://github.com/morzecrew/platform-images/crypto-statement/v1`, `predicate-path`, `push-to-registry: true` and `create-storage-record: false`. The provenance step stays first and unchanged, and the job''s permissions do not change.'
+  paths:
+  - .github/workflows/publish.yaml
+  consequence: each promoted index carries two statements signed by publish.yaml on main, provenance and the census, both stored as referrers and in this repository's attestations
+  rationale: 'The attest job already holds the only `id-token: write` and runs once per index after promote, which is when the index digest exists.'
+  cites:
+  - S-0005
+- id: D-5
+  grade: ASSUMED
+  text: '`README.md`''s "Post-quantum key exchange" section says each promoted index carries the census statement and gives the `gh attestation verify` command with `--predicate-type https://github.com/morzecrew/platform-images/crypto-statement/v1`. It says that the statement records what the census read in each platform''s files and not what a protocol negotiates, and that its signature is Sigstore''s classical one.'
+  paths:
+  - README.md
+  consequence: a consumer can check a digest's census before pinning it, and does not read the statement as a handshake result or as a PQ signature
+  rationale: 'S-0006/D-1''s wording rule applies to the statement too: it is evidence about binaries, and its signature is classical.'
+  cites:
+  - S-0006/D-1

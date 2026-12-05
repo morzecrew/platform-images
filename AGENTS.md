@@ -86,6 +86,13 @@ An image offers hybrid key exchange and never requires it: where its TLS stack s
 - Paths: `README.md`
 - Consequence: a classical-only client keeps connecting to every image after this document, and a deployment that wants hybrid-only must write its own group list
 
+### S-0007/D-5 — `ASSUMED` (each promoted index carries a signed TLS census) — implementation: none
+
+`README.md`'s "Post-quantum key exchange" section says each promoted index carries the census statement and gives the `gh attestation verify` command with `--predicate-type https://github.com/morzecrew/platform-images/crypto-statement/v1`. It says that the statement records what the census read in each platform's files and not what a protocol negotiates, and that its signature is Sigstore's classical one.
+
+- Paths: `README.md`
+- Consequence: a consumer can check a digest's census before pinning it, and does not read the statement as a handshake result or as a PQ signature
+
 ### S-0008/D-1 — `ASSUMED` (proxy key exchanges are stated, and three are tested) — implementation: none
 
 `README.md` adds two words to S-0006/D-1's five. **No key exchange (pre-shared key)** is for a leg whose session keys come from a secret both ends hold, and the README says it has no forward secrecy. **Classical** is for a key exchange with no hybrid option at the pinned version. A leg nobody measured stays unknown. Upstream's own claims, such as `xray vlessenc`'s "Post-Quantum safe anyway", are not repeated.
