@@ -4,7 +4,7 @@
 # each change to it (images/proxy-warm/README.md).
 ARG PROXY_WARM_VERSION=0.1.1
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 # Go, standard library only, beside the shared module's ReadSecret, laid out
 # where go.mod's replace expects it. The tests run here, against a fake proxy

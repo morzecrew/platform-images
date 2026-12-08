@@ -19,7 +19,7 @@ ARG ACME_DNS_VERSION=2.0.2
 # line's commit for an annotated tag, else the tag's own line.
 ARG ACME_DNS_COMMIT=4e5a69e5fb742dde4f755b7f56aee2aea76e19bf
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # renovate: datasource=docker depName=alpine versioning=docker
 ARG ALPINE_VERSION=3.22
 

@@ -17,7 +17,7 @@ ARG XRAY_COMMIT=676eaf66f8f05d4d558ee7a74b4736623d3feeb9
 # by .github/workflows/follow-digest.yaml -- see docker-bake.hcl.
 ARG XRAY_IMAGE_DIGEST=sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # linux, or darwin for the files a native macOS service runs (README.md,
 # "On a Mac"): the last stage is the one this names.
 ARG TARGETOS

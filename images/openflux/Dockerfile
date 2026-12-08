@@ -19,7 +19,7 @@ ARG OPENFLUX_VERSION=0.17.1
 # an annotated tag, else the tag's own line.
 ARG OPENFLUX_COMMIT=f492a1a33b7581ad8f88118f97e0b866adda3cdc
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # renovate: datasource=docker depName=alpine versioning=docker
 ARG ALPINE_VERSION=3.22
 

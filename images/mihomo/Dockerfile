@@ -11,7 +11,7 @@ ARG MIHOMO_VERSION=1.19.34
 # see docker-bake.hcl.
 ARG MIHOMO_IMAGE_DIGEST=sha256:4c2495d705f152897a58eac410350f243835fd01ce2fe44949a571faa824d532
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 FROM docker.io/metacubex/mihomo:v${MIHOMO_VERSION}@${MIHOMO_IMAGE_DIGEST} AS upstream
 

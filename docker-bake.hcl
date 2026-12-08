@@ -489,7 +489,7 @@ target "xray" {
     XRAY_COMMIT       = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
     XRAY_IMAGE_DIGEST = "sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab"
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-    GO_VERSION        = "1.27.4"
+    GO_VERSION        = "1.27.5"
   }
 }
 
@@ -522,7 +522,7 @@ target "mihomo" {
     MIHOMO_VERSION      = MIHOMO_VERSION
     MIHOMO_IMAGE_DIGEST = "sha256:4c2495d705f152897a58eac410350f243835fd01ce2fe44949a571faa824d532"
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-    GO_VERSION          = "1.27.4"
+    GO_VERSION          = "1.27.5"
   }
 }
 
@@ -610,7 +610,7 @@ target "proxy-warm" {
   args = {
     PROXY_WARM_VERSION = PROXY_WARM_VERSION
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-    GO_VERSION         = "1.27.4"
+    GO_VERSION         = "1.27.5"
   }
 }
 
@@ -640,7 +640,7 @@ target "openflux" {
     OPENFLUX_VERSION = OPENFLUX_VERSION
     OPENFLUX_COMMIT  = "f492a1a33b7581ad8f88118f97e0b866adda3cdc"
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-    GO_VERSION       = "1.27.4"
+    GO_VERSION       = "1.27.5"
     ALPINE_VERSION   = ALPINE_VERSION
   }
 }
@@ -669,7 +669,7 @@ target "acme-dns" {
     ACME_DNS_VERSION = ACME_DNS_VERSION
     ACME_DNS_COMMIT  = "4e5a69e5fb742dde4f755b7f56aee2aea76e19bf"
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
-    GO_VERSION       = "1.27.4"
+    GO_VERSION       = "1.27.5"
     ALPINE_VERSION   = ALPINE_VERSION
   }
 }
