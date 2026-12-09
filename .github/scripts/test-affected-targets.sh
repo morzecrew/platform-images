@@ -86,7 +86,13 @@ case_ "a build workflow" '["a", "b", "c", "d"]' 'echo y >> .github/workflows/bak
 # S-0006/D-7: every leg runs the census on its image, so an exception
 # removed or a reader changed has to meet every image.
 case_ "a census exception" '["a", "b", "c", "d"]' 'mkdir -p .github/scripts && echo y > .github/scripts/crypto-exceptions.json' --base "${BASE}"
+# publish.yaml's plan: CI files are no reason, only an image's inputs are.
+case_ "a build workflow, images only" '[]' 'echo y >> .github/workflows/bake.yaml' --base "${BASE}" --images-only
+case_ "a census exception, images only" '[]' 'mkdir -p .github/scripts && echo y > .github/scripts/crypto-exceptions.json' --base "${BASE}" --images-only
+case_ "an image's own file, images only" '["a"]' 'echo y >> images/a/Dockerfile && echo y >> .github/workflows/bake.yaml' --base "${BASE}" --images-only
+case_ "the publish workflow" '[]' 'echo y > .github/workflows/publish.yaml' --base "${BASE}"
 case_ "no base" '["a", "b", "c", "d"]' 'true'
+case_ "no base, images only" '["a", "b", "c", "d"]' 'true' --images-only
 case_ "an unknown base" '["a", "b", "c", "d"]' 'true' --base 0000000000000000000000000000000000000000
 case_ "a base the bake file does not print at" '["a", "b", "c", "d"]' 'true' --base "$(git rev-parse "${BASE}^")"
 

@@ -143,15 +143,18 @@ decisions:
       a changed file other than a README.md or AGENTS.md, a moved file counting for
       both ends, plus any target that builds on one of them; a pull request compares
       with its merge commit's first parent, and a push with the commit the last successful
-      publish run built, so the changes of a failed or superseded run are taken by
-      the next. A change to either workflow, the planner, or the crypto census or
-      its exceptions (S-0006/D-7), a schedule, a dispatch or a base that cannot be
-      compared affects every target. xray's Mac job runs only when the plan lists
-      xray. The required check "Bake Images (build only)" is an `if: always()` aggregate
-      that passes a skipped matrix only when the plan listed no target, and a skipped
-      Mac job only when it did not list xray. Actions are pinned by full SHA with
-      a version comment, every checkout sets `persist-credentials: false`, and values
-      reach `run:` through `env:`.
+      publish run triggered by a push built, so the changes of a failed or superseded
+      run are taken by the next. In bake, a change to `bake.yaml`, the planner, or
+      the crypto census or its exceptions (S-0006/D-7) affects every target. Publish
+      counts only image inputs, so a change to CI alone, `publish.yaml` included,
+      publishes nothing. A schedule, a dispatch naming no target or a base that cannot
+      be compared affects every target, and a publish dispatch naming targets builds
+      those alone. xray's Mac job runs only when the plan lists xray. The required
+      check "Bake Images (build only)" is an `if: always()` aggregate that passes
+      a skipped matrix only when the plan listed no target, and a skipped Mac job
+      only when it did not list xray. Actions are pinned by full SHA with a version
+      comment, every checkout sets `persist-credentials: false`, and values reach
+      `run:` through `env:`.
     paths: [.github/workflows/*.yaml, .github/scripts/*affected-targets*]
     consequence: >-
       a change under `shared/` runs CI, and an automerged update cannot skip the required
@@ -160,7 +163,7 @@ decisions:
       Execution-log D066 (drift: a `shared/`-only pull request ran nothing), R-44
       (the required check never existed, so Renovate pull requests were merged by
       hand), A45 (a value interpolated into `run:`), R-50.
-    fingerprint: 57048d9e1cbb3573/77a4ca58f7e35e60
+    fingerprint: 9feb279c3afd8ec4/77a4ca58f7e35e60
   - id: D-11
     grade: ASSUMED
     text: >-

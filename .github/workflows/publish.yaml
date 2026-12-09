@@ -29,7 +29,14 @@ on:
   schedule:
     - cron: "0 5 * * 1"
 
+  # Empty rebuilds everything. A list rebuilds those targets alone: the way to
+  # run a change to this file on one image without republishing every other.
   workflow_dispatch:
+    inputs:
+      targets:
+        description: Targets to build, space-separated; empty builds every target
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -65,13 +72,17 @@ jobs:
   # `images/<target>/smoke.sh` does not exist for it and the old check refused
   # every variant on sight.
   #
-  # Only the targets the push affects are built and published (S-0001/D-10),
-  # so a merge that changes one image moves one image's digest, not every
-  # image's. A push compares with the commit the last successful run of this
-  # workflow built, not with its own `before`: a run that failed, or a pending
-  # run a later push replaced in the ghcr-mutations queue, published nothing,
-  # so its changes are still ahead of that commit and this run takes them. The
-  # schedule and a dispatch rebuild everything.
+  # Only the targets whose inputs the push changed are built and published
+  # (S-0001/D-10), so a merge that changes one image moves one image's digest,
+  # not every image's. An edit to CI alone, this file included, publishes
+  # nothing (--images-only): the pull request's bake already ran a change to
+  # bake.yaml, the planner or the census over every target, and the schedule
+  # rebuilds everything weekly. A push compares with the commit the last
+  # successful push run of this workflow built, not with its own `before`: a
+  # run that failed, or a pending run a later push replaced in the
+  # ghcr-mutations queue, published nothing, so its changes are still ahead of
+  # that commit and this run takes them. The schedule rebuilds everything, and
+  # a dispatch the targets it names or else everything.
   plan:
     runs-on: ubuntu-24.04
     name: Plan
@@ -95,6 +106,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.targets }}
         run: |
           set -euo pipefail
           plan="$(docker buildx bake --print)"
@@ -108,16 +120,30 @@ jobs:
               exit 1
             }
           done
+          read -ra requested <<<"${REQUESTED}"
+          if [ "${EVENT}" = workflow_dispatch ] && [ "${#requested[@]}" -gt 0 ]; then
+            for t in "${requested[@]}"; do
+              case " ${targets} " in
+                *" ${t} "*) ;;
+                *) echo "::error title=Unknown target::${t} is not a bake target"; exit 1 ;;
+              esac
+            done
+            affected="$(python3 -c 'import json,sys; print(json.dumps(sorted(set(sys.argv[1:]))))' "${requested[@]}")"
+            echo "targets: ${affected}"
+            printf 'targets=%s\n' "${affected}" >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
           # Runs are serialised by ghcr-mutations, so none is running now. With
           # no successful run to find, or no answer, the base stays empty and
-          # every target is built.
+          # every target is built. Only a push run is a base: a dispatch may
+          # have built a few targets, leaving others' changes unpublished.
           base=""
           if [ "${EVENT}" = push ]; then
             base="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow publish.yaml --branch main \
-              --status success --limit 1 --json headSha --jq '.[0].headSha // ""')" || base=""
+              --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""')" || base=""
           fi
           echo "base: ${base:-none}"
-          affected="$(python3 .github/scripts/affected-targets.py --base "${base}")"
+          affected="$(python3 .github/scripts/affected-targets.py --base "${base}" --images-only)"
           echo "targets: ${affected}"
           printf 'targets=%s\n' "${affected}" >>"${GITHUB_OUTPUT}"
 

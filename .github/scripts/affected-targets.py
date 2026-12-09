@@ -3,7 +3,7 @@
 
 Run from the repository root, with HEAD the change's head:
 
-    affected-targets.py [--base REV] [--with LEG=TARGET ...]
+    affected-targets.py [--base REV] [--with LEG=TARGET ...] [--images-only]
 
 A target is affected when any of these is true:
 
@@ -21,9 +21,12 @@ Everything is affected when:
 
 - REV is empty or unknown (a schedule, a dispatch, a first push);
 - the bake file does not print at REV;
-- a changed file is a workflow that builds images, this script, or the
-  crypto census or its exceptions, which every leg runs on its image
-  (S-0006/D-7).
+- a changed file is bake.yaml, this script, or the crypto census or its
+  exceptions, which every bake leg runs on its image (S-0006/D-7).
+
+`--images-only` drops that last reason, for publish.yaml: the pull request's
+bake already ran those changes over every target, and an edit to the CI that
+leaves an image's inputs alone republishes nothing.
 
 A README.md or AGENTS.md is never a reason: they are documentation, and torve
 rewrites the AGENTS.md projections across many images at once. See
@@ -41,7 +44,6 @@ DOCS = {"README.md", "AGENTS.md"}
 
 EVERYTHING = {
     ".github/workflows/bake.yaml",
-    ".github/workflows/publish.yaml",
     ".github/scripts/affected-targets.py",
     ".github/scripts/crypto-census.py",
     ".github/scripts/crypto-exceptions.json",
@@ -100,6 +102,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="")
     ap.add_argument("--with", dest="extra", action="append", default=[], metavar="LEG=TARGET")
+    ap.add_argument("--images-only", action="store_true")
     args = ap.parse_args()
     extra = [tuple(e.split("=", 1)) for e in args.extra]
 
@@ -119,7 +122,7 @@ def main():
     # such as a non-ASCII one, reaches the prefix match as itself.
     changed = [f for f in run("git", "diff", "--name-only", "--no-renames", "-z", args.base, "HEAD").split("\0")
                if f and os.path.basename(f) not in DOCS]
-    if EVERYTHING & set(changed):
+    if not args.images_only and EVERYTHING & set(changed):
         return done(everything, "changed " + ", ".join(sorted(EVERYTHING & set(changed))))
 
     with tempfile.TemporaryDirectory() as tmp:
