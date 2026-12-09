@@ -149,12 +149,12 @@ decisions:
       counts only image inputs, so a change to CI alone, `publish.yaml` included,
       selects no target. A schedule, a dispatch naming no target or a base that cannot
       be compared affects every target. A publish dispatch naming targets builds them
-      and compares as a push does. xray's Mac job runs only when the plan lists xray.
-      The required check "Bake Images (build only)" is an `if: always()` aggregate
-      that passes a skipped matrix only when the plan listed no target, and a skipped
-      Mac job only when it did not list xray. Actions are pinned by full SHA with
-      a version comment, every checkout sets `persist-credentials: false`, and values
-      reach `run:` through `env:`.
+      and compares as a push does, and publish refuses any ref but `main`. xray's
+      Mac job runs only when the plan lists xray. The required check "Bake Images
+      (build only)" is an `if: always()` aggregate that passes a skipped matrix only
+      when the plan listed no target, and a skipped Mac job only when it did not list
+      xray. Actions are pinned by full SHA with a version comment, every checkout
+      sets `persist-credentials: false`, and values reach `run:` through `env:`.
     paths: [.github/workflows/*.yaml, .github/scripts/*affected-targets*]
     consequence: >-
       a change under `shared/` runs CI, and an automerged update cannot skip the required
@@ -163,7 +163,7 @@ decisions:
       Execution-log D066 (drift: a `shared/`-only pull request ran nothing), R-44
       (the required check never existed, so Renovate pull requests were merged by
       hand), A45 (a value interpolated into `run:`), R-50.
-    fingerprint: 9cfe41c4d7b696ab/77a4ca58f7e35e60
+    fingerprint: 324bf4fc9b4fd4d7/77a4ca58f7e35e60
   - id: D-11
     grade: ASSUMED
     text: >-

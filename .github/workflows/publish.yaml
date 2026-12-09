@@ -110,8 +110,16 @@ jobs:
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           REQUESTED: ${{ inputs.targets }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
+          # A dispatch can name any branch or tag. Its attestations would name
+          # that ref, which the README's verify command refuses, and its images
+          # would replace main's under every tag it moves.
+          [ "${REF}" = refs/heads/main ] || {
+            echo "::error title=Not main::publish runs only on main, not ${REF}"
+            exit 1
+          }
           plan="$(docker buildx bake --print)"
           targets="$(printf '%s' "${plan}" \
             | python3 -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin)["target"])))')"

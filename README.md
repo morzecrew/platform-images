@@ -26,9 +26,9 @@ other, so its neighbours keep their digests. A change to CI alone,
 `publish.yaml` included, selects no image. A merge compares with the last
 successful publish a merge started, so an image a failed or superseded run
 left behind goes out with the next merge. The weekly rebuild publishes every
-image. A manual run of [publish.yaml](.github/workflows/publish.yaml)
-publishes the images its `targets` input names, with any image a merge left
-behind, or every image when it names none. Pull requests build
+image. A manual run of [publish.yaml](.github/workflows/publish.yaml),
+refused on any ref but `main`, publishes the images its `targets` input names,
+with any image a merge left behind, or every image when it names none. Pull requests build
 and smoke-test the same set, plus the image another image's test builds
 (uv-builder for python-distroless, caddy for npm-builder). Each of those
 builds the image for `linux/amd64` and `linux/arm64`, each on a native runner,
