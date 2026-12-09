@@ -1112,7 +1112,7 @@ amendments:
       and failed the next pull request that touched mihomo. Both files join the planner's
       global triggers, and `test-affected-targets.sh` has the case.
   - id: A-31
-    at: '2026-12-09T22:20:56Z'
+    at: '2026-12-09T22:47:50Z'
     title: >-
       publish builds only the targets whose inputs changed
     changes:
@@ -1147,19 +1147,19 @@ amendments:
           of a failed or superseded run are taken by the next. In bake, a change to
           `bake.yaml`, the planner, or the crypto census or its exceptions (S-0006/D-7)
           affects every target. Publish counts only image inputs, so a change to CI
-          alone, `publish.yaml` included, publishes nothing. A schedule, a dispatch
-          naming no target or a base that cannot be compared affects every target,
-          and a publish dispatch naming targets builds those alone. xray's Mac job
-          runs only when the plan lists xray. The required check "Bake Images (build
-          only)" is an `if: always()` aggregate that passes a skipped matrix only
-          when the plan listed no target, and a skipped Mac job only when it did not
-          list xray. Actions are pinned by full SHA with a version comment, every
-          checkout sets `persist-credentials: false`, and values reach `run:` through
-          `env:`.
+          alone, `publish.yaml` included, selects no target. A schedule, a dispatch
+          naming no target or a base that cannot be compared affects every target.
+          A publish dispatch naming targets builds them and compares as a push does.
+          xray's Mac job runs only when the plan lists xray. The required check "Bake
+          Images (build only)" is an `if: always()` aggregate that passes a skipped
+          matrix only when the plan listed no target, and a skipped Mac job only when
+          it did not list xray. Actions are pinned by full SHA with a version comment,
+          every checkout sets `persist-credentials: false`, and values reach `run:`
+          through `env:`.
       - subject: D-10
         field: fingerprint
         before: 57048d9e1cbb3573/77a4ca58f7e35e60
-        after: 9feb279c3afd8ec4/77a4ca58f7e35e60
+        after: 9cfe41c4d7b696ab/77a4ca58f7e35e60
     md: >-
       PR #236 changed `publish.yaml` alone, to mark xray's darwin manifest, and
       the publish run that followed rebuilt and republished all nineteen targets,
@@ -1167,9 +1167,14 @@ amendments:
       passes `--images-only`: the CI files are reasons only in bake, where the pull
       request's legs already run them over every target, and `publish.yaml` leaves
       bake's list, as no bake leg runs it. A dispatch may name targets, the way to
-      run a `publish.yaml` change on one image now, and since such a run may leave
-      other images' changes unpublished, only a run triggered by a push is a later
-      push's base. The schedule still rebuilds everything weekly.
+      run a `publish.yaml` change on one image now. Such a run may have replaced a
+      pending push run in the `ghcr-mutations` queue, so it compares as a push does
+      and takes that push's changes, and since it may leave other images'
+      changes unpublished, only a run triggered by a push is a later push's base.
+      `queue: max` on the group was the other way to keep a pending push, and was
+      not taken: GitHub does not guarantee the order of queued runs, and a push run
+      that ran after a newer one would compare backwards and republish older
+      images. The schedule still rebuilds everything weekly.
 editorial:
   - subject: D-5
     field: text
