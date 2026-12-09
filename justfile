@@ -45,9 +45,12 @@ publish:
     echo "$(gh auth token)" | docker login {{ _reg }} -u dummy --password-stdin
     # Both platforms, as CI publishes them: a host-only push would repoint the
     # tags at a single-platform image. Needs a builder that can emit arm64.
-    # xray's index holds darwin/arm64 too (images/xray/README.md, "On a Mac").
+    # xray's index holds darwin/arm64 too (images/xray/README.md, "On a Mac"),
+    # its manifest and its entry marked a native payload.
     docker buildx bake -f {{ _bake }} --set "*.platform=linux/amd64,linux/arm64" \
-        --set "xray.platform+=darwin/arm64" --push
+        --set "xray.platform+=darwin/arm64" \
+        --set "xray.annotations+=manifest[darwin/arm64]:dev.morzer.payload=native" \
+        --set "xray.annotations+=manifest-descriptor[darwin/arm64]:dev.morzer.payload=native" --push
 
 # Push an existing local tag.
 push image tag: _login

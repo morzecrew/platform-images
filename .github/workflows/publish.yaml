@@ -286,8 +286,12 @@ jobs:
           if [ "${EVENT}" = "schedule" ]; then nocache="--no-cache"; fi
           repo="$(docker buildx bake --print xray | python3 -c \
             "import json,sys; print(json.load(sys.stdin)['target']['xray']['tags'][0].rsplit(':', 1)[0])")"
+          # Marked a native payload (#222, images/xray/README.md, "On a Mac"):
+          # unscoped, as a platform-scoped annotation is skipped where buildx
+          # emits a bare manifest; `manifest:` never marks the attestation.
           docker buildx bake ${nocache} \
             --set xray.platform=darwin/arm64 \
+            --set "xray.annotations=manifest:dev.morzer.payload=native" \
             --set xray.tags= \
             --set "xray.output=type=registry,name=${repo},push-by-digest=true,name-canonical=true" \
             --metadata-file /tmp/meta-darwin.json xray
@@ -313,8 +317,11 @@ jobs:
           manifest="$(docker buildx imagetools inspect --raw "${repo}@${digest}" | python3 -c '
           import json, sys
           print(next(m["digest"] for m in json.load(sys.stdin)["manifests"] if m["platform"]["os"] == "darwin"))')"
-          config="$(docker buildx imagetools inspect --raw "${repo}@${manifest}" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["config"]["digest"].removeprefix("sha256:"))')"
+          config="$(docker buildx imagetools inspect --raw "${repo}@${manifest}" | python3 -c '
+          import json, sys
+          m = json.load(sys.stdin)
+          assert m.get("annotations", {}).get("dev.morzer.payload") == "native", "the darwin manifest is not marked a native payload"
+          print(m["config"]["digest"].removeprefix("sha256:"))')"
           chmod -R u+rwX /tmp/xray-darwin/root
           mkdir -p /tmp/crypto-darwin
           python3 -I .github/scripts/crypto-census.py /tmp/xray-darwin/root --target xray \
@@ -454,7 +461,7 @@ jobs:
           # both platforms, and xray darwin/arm64 too, and each attestation must
           # reference one of them, so a merge cannot drop a platform or pair an
           # attestation with the wrong image.
-          declare -A SOURCES
+          declare -A SOURCES MARKS
           for t in ${targets}; do
             repo="$(printf '%s' "${plan}" | python3 -c \
               "import json,sys; print(json.load(sys.stdin)['target']['${t}']['tags'][0].rsplit(':', 1)[0])")"
@@ -472,7 +479,13 @@ jobs:
           assert 'SPDX' in (d['sbom'] or {}), '${ref}: no SPDX SBOM'
           "
             done
-            docker buildx imagetools create --dry-run "${refs[@]}" | python3 -c "
+            # xray's darwin entry is marked a native payload, as its manifest
+            # is (the darwin build above), and the Linux entries are not.
+            MARKS["${t}"]=""
+            [ "${t}" != xray ] || MARKS["${t}"]="manifest-descriptor[darwin/arm64]:dev.morzer.payload=native"
+            marks=()
+            [ -z "${MARKS[${t}]}" ] || marks=(--annotation "${MARKS[${t}]}")
+            docker buildx imagetools create --dry-run "${marks[@]}" "${refs[@]}" | python3 -c "
           import json, sys
           m = json.load(sys.stdin)['manifests']
           att = [x for x in m if x.get('annotations', {}).get('vnd.docker.reference.type') == 'attestation-manifest']
@@ -482,6 +495,9 @@ jobs:
           assert plats == want, '${t}: platforms %s' % plats
           refd = sorted(x['annotations']['vnd.docker.reference.digest'] for x in att)
           assert refd == sorted(x['digest'] for x in img), '${t}: attestations reference %s, not one per platform' % refd
+          marked = sorted(x['platform']['os'] + '/' + x['platform']['architecture'] for x in m
+                          if x.get('annotations', {}).get('dev.morzer.payload') == 'native')
+          assert marked == (['darwin/arm64'] if '${t}' == 'xray' else []), '${t}: native payloads %s' % marked
           "
             SOURCES["${t}"]="${refs[*]}"
           done
@@ -493,8 +509,10 @@ jobs:
             args=()
             for tag in "${tags[@]}"; do args+=(--tag "${tag}"); done
             read -ra refs <<<"${SOURCES[${t}]}"
+            marks=()
+            [ -z "${MARKS[${t}]}" ] || marks=(--annotation "${MARKS[${t}]}")
             echo "::group::promote ${t} -> ${tags[*]}"
-            docker buildx imagetools create "${args[@]}" "${refs[@]}"
+            docker buildx imagetools create "${args[@]}" "${marks[@]}" "${refs[@]}"
             # The index every tag above now names: what a consumer pins, so
             # what the attest job signs. Nothing else moves these tags while
             # this run holds the ghcr-mutations group.

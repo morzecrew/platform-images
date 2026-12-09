@@ -1340,6 +1340,12 @@ as root:
 It sets no user, environment or entrypoint: the service sets its own. Its
 provenance and SBOM are attached as for the Linux images.
 
+The manifest and its entry in the index both carry the annotation
+`dev.morzer.payload: native`, so a service manager such as morzer's `launchd`
+runtime can tell it from a container image
+([morzer's contract](https://morzecrew.github.io/morzer/authoring/native-payloads/)).
+The Linux entries carry neither, and Docker ignores it.
+
 - **Unpacked anywhere.** The entrypoint runs the `xray` beside it, and Xray
   reads its geodata from `../share/xray` beside that: the entrypoint sets
   `XRAY_LOCATION_ASSET` there, or, with [`XRAY_GEOIP` or
