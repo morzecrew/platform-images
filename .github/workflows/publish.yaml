@@ -29,7 +29,15 @@ on:
   schedule:
     - cron: "0 5 * * 1"
 
+  # Empty rebuilds everything. A list rebuilds those targets, and whatever the
+  # last successful push run left unpublished: the way to run a change to this
+  # file on one image without republishing every other.
   workflow_dispatch:
+    inputs:
+      targets:
+        description: Targets to build, space-separated; empty builds every target
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -65,13 +73,19 @@ jobs:
   # `images/<target>/smoke.sh` does not exist for it and the old check refused
   # every variant on sight.
   #
-  # Only the targets the push affects are built and published (S-0001/D-10),
-  # so a merge that changes one image moves one image's digest, not every
-  # image's. A push compares with the commit the last successful run of this
-  # workflow built, not with its own `before`: a run that failed, or a pending
-  # run a later push replaced in the ghcr-mutations queue, published nothing,
-  # so its changes are still ahead of that commit and this run takes them. The
-  # schedule and a dispatch rebuild everything.
+  # Only the targets whose inputs the push changed are built and published
+  # (S-0001/D-10), so a merge that changes one image moves one image's digest,
+  # not every image's. An edit to CI alone, this file included, selects no
+  # target (--images-only): the pull request's bake already ran a change to
+  # bake.yaml, the planner or the census over every target, and the schedule
+  # rebuilds everything weekly. A push compares with the commit the last
+  # successful push run of this workflow built, not with its own `before`: a
+  # run that failed, or a pending run a later push replaced in the
+  # ghcr-mutations queue, published nothing, so its changes are still ahead of
+  # that commit and this run takes them. The schedule rebuilds everything, and
+  # a dispatch naming no target too. A dispatch naming targets builds those and
+  # compares as a push does, since it may have replaced a pending push run in
+  # the ghcr-mutations queue, and only a push run is a later push's base.
   plan:
     runs-on: ubuntu-24.04
     name: Plan
@@ -95,8 +109,17 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.targets }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
+          # A dispatch can name any branch or tag. Its attestations would name
+          # that ref, which the README's verify command refuses, and its images
+          # would replace main's under every tag it moves.
+          [ "${REF}" = refs/heads/main ] || {
+            echo "::error title=Not main::publish runs only on main, not ${REF}"
+            exit 1
+          }
           plan="$(docker buildx bake --print)"
           targets="$(printf '%s' "${plan}" \
             | python3 -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin)["target"])))')"
@@ -108,16 +131,29 @@ jobs:
               exit 1
             }
           done
+          requested=()
+          [ "${EVENT}" != workflow_dispatch ] || read -ra requested <<<"${REQUESTED}"
+          for t in "${requested[@]}"; do
+            case " ${targets} " in
+              *" ${t} "*) ;;
+              *) echo "::error title=Unknown target::${t} is not a bake target"; exit 1 ;;
+            esac
+          done
           # Runs are serialised by ghcr-mutations, so none is running now. With
           # no successful run to find, or no answer, the base stays empty and
-          # every target is built.
+          # every target is built. Only a push run is a base: a dispatch may
+          # have built a few targets, leaving others' changes unpublished.
           base=""
-          if [ "${EVENT}" = push ]; then
+          if [ "${EVENT}" = push ] || [ "${#requested[@]}" -gt 0 ]; then
             base="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow publish.yaml --branch main \
-              --status success --limit 1 --json headSha --jq '.[0].headSha // ""')" || base=""
+              --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""')" || base=""
           fi
           echo "base: ${base:-none}"
-          affected="$(python3 .github/scripts/affected-targets.py --base "${base}")"
+          affected="$(python3 .github/scripts/affected-targets.py --base "${base}" --images-only)"
+          if [ "${#requested[@]}" -gt 0 ]; then
+            affected="$(python3 -c 'import json,sys; print(json.dumps(sorted(set(json.loads(sys.argv[1])) | set(sys.argv[2:]))))' \
+              "${affected}" "${requested[@]}")"
+          fi
           echo "targets: ${affected}"
           printf 'targets=%s\n' "${affected}" >>"${GITHUB_OUTPUT}"
 
