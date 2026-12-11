@@ -1388,9 +1388,10 @@ by a `kill -9` too, and the network's resolver is back.
 - **Some domains to their own resolver** with `XRAY_TUN_SYSTEM_DNS_SPLIT`:
   `<domain>=<address>` pairs, by spaces or commas, such as
   `ts.net=100.100.100.100` for a mesh VPN's names. Each is one more
-  temporary entry in the same session, matching its domain alone, so names
-  under it go to that address however the orders compare, and it goes when
-  Xray does. The address must be reachable around the TUN, as the mesh VPN's
+  temporary entry in the same session, matching its domain alone and kept
+  out of the search list, so names under it go to that address however the
+  orders compare, and it goes when Xray does. A domain is letters, digits and
+  hyphens in labels of 1 to 63; an IPv6 address takes no zone. The address must be reachable around the TUN, as the mesh VPN's
   own interface makes its resolver.
 - **Refused at start (78)** when not root, when the config has no tun
   inbound or more than one, when `XRAY_TUN_SYSTEM_DNS_SPLIT` is not pairs, or

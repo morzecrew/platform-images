@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/morzecrew/platform-images/shared/go/envconf"
@@ -128,7 +129,9 @@ func TestSplitResolvers(t *testing.T) {
 	if got, err := splitResolvers(""); err != nil || got != nil {
 		t.Fatalf("splitResolvers(\"\") = %v, %v", got, err)
 	}
-	for _, bad := range []string{"ts.net", "=100.100.100.100", "ts.net=host", `t"s=1.1.1.1`, "a b=1.1.1.1"} {
+	long := strings.Repeat("a", 64) + ".example"
+	for _, bad := range []string{"ts.net", "=100.100.100.100", "ts.net=host", `t"s=1.1.1.1`, "a b=1.1.1.1",
+		"ts..net=1.1.1.1", long + "=1.1.1.1", "ts.net=fe80::1%en0", "ts.net=fe80::1%en0\nquit"} {
 		if _, err := splitResolvers(bad); err == nil {
 			t.Errorf("splitResolvers(%q) took it", bad)
 		}

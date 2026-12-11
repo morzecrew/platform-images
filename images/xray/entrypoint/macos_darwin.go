@@ -107,10 +107,11 @@ func systemDNS(configs []*envconf.Config) error {
 	// a mesh VPN's. No IPv4 entity, so nothing about the primary service or
 	// the default route changes. Each split domain gets a resolver of its own:
 	// a name under it matches that domain, which is longer than "", and goes
-	// there whatever the order.
+	// there whatever the order. NoSearch keeps the domain out of the search
+	// list, so a bare name such as "printer" never becomes printer.<domain>.
 	fmt.Fprintf(w, "d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nd.add SearchOrder # 1\nadd %s temporary\n", gw, key)
 	for _, r := range split {
-		fmt.Fprintf(w, "d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * %s\nd.add SearchOrder # 2\nadd %s temporary\n", r.addr, r.domain, serviceKey())
+		fmt.Fprintf(w, "d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * %s\nd.add SupplementalMatchDomainsNoSearch # 1\nd.add SearchOrder # 2\nadd %s temporary\n", r.addr, r.domain, serviceKey())
 	}
 	if err := firstResolverIs(gw.String(), 5*time.Second); err != nil {
 		w.Close()
@@ -143,21 +144,38 @@ type splitResolver struct {
 }
 
 // splitResolvers reads XRAY_TUN_SYSTEM_DNS_SPLIT: <domain>=<address> pairs,
-// by spaces or commas, such as "ts.net=100.100.100.100".
+// by spaces or commas, such as "ts.net=100.100.100.100". Each goes into
+// scutil's stdin as written, so a domain is letters, digits and hyphens in
+// labels of 1 to 63, and an address has no IPv6 zone, whose text netip takes
+// as it comes, a newline included.
 func splitResolvers(v string) ([]splitResolver, error) {
 	var out []splitResolver
 	for _, pair := range strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == ',' }) {
 		domain, a, _ := strings.Cut(pair, "=")
 		domain = strings.Trim(strings.ToLower(domain), ".")
 		addr, err := netip.ParseAddr(a)
-		if err != nil || domain == "" || strings.ContainsFunc(domain, func(r rune) bool {
-			return !(r == '.' || r == '-' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
-		}) {
+		if err != nil || addr.Zone() != "" || !hostname(domain) {
 			return nil, fmt.Errorf("XRAY_TUN_SYSTEM_DNS_SPLIT takes <domain>=<address> pairs, not %q", pair)
 		}
 		out = append(out, splitResolver{domain, addr.Unmap()})
 	}
 	return out, nil
+}
+
+// hostname is whether s is a DNS name of lower-case letters, digits and
+// hyphens, in labels of 1 to 63 characters, 253 in all.
+func hostname(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || strings.ContainsFunc(label, func(r rune) bool {
+			return !(r == '-' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // tunResolver is the address Xray answers DNS on through the tun inbound on
