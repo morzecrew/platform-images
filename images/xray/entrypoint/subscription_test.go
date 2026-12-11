@@ -374,6 +374,26 @@ func TestSubscriptionStartsThroughTheProxy(t *testing.T) {
 	}
 }
 
+// Nothing listens on XRAY_SUBSCRIPTION_PROXY at start, an inbound of this
+// Xray: nothing is fetched, neither through it nor directly, and the first
+// refresh waits for it.
+func TestSubscriptionWaitsForItsOwnProxy(t *testing.T) {
+	subs, subWait = map[string][]byte{}, false
+	defer func() { subs, subWait, subProxy = map[string][]byte{}, false, nil }()
+	_, u, n := subServer(t, 200, subConfig)
+	file := urlFile(t, u)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subProxy, _ = url.Parse("socks5h://" + l.Addr().String())
+	_ = l.Close() // just before, so nothing else takes the port
+	res, err := subscription(file)
+	if outs, _ := res.Value.([]any); err != nil || len(outs) != 0 || *n != 0 || !subWait {
+		t.Fatalf("at start, nothing on the proxy: %v, %v, %d requests, wait %v", res.Value, err, *n, subWait)
+	}
+}
+
 func TestSubscriptionsSharingAFileNameAreRefusedWithACache(t *testing.T) {
 	subs = map[string][]byte{}
 	t.Setenv("XRAY_SUBSCRIPTION_CACHE", t.TempDir())

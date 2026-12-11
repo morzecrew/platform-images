@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -51,6 +52,14 @@ var subStale = map[string]bool{}
 // first fetch goes the way every later one does.
 var subProxy *url.URL
 
+// Set at start when nothing listens on XRAY_SUBSCRIPTION_PROXY yet: it is an
+// inbound of this Xray, which isn't running. The start then fetches nothing,
+// neither through it nor directly, where a TUN's resolver isn't up either,
+// and Xray starts on the cache or on no outbounds at once; the first refresh
+// runs as Xray starts, waits for the inbound to listen, and fetches through
+// it.
+var subWait bool
+
 // When the subscriptions are next fetched: the refresh runs every 30 seconds
 // while a geodata file waits (geodata.go), and they keep their own interval.
 var subsDue time.Time
@@ -81,7 +90,13 @@ func subscription(name string) (envconf.Resolution, error) {
 	}
 	body, seen := subs[name]
 	if !seen {
-		if body, err = get(name, us, subProxy); err != nil {
+		if subProxy != nil && ownInbound(subProxy) && unheard(subProxy.Host) {
+			subWait = true
+			err = errors.New("fetched once Xray listens on XRAY_SUBSCRIPTION_PROXY, as it starts")
+		} else {
+			body, err = get(name, us, subProxy)
+		}
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: %v\n", name, err)
 			if body = readCache(name); body != nil {
 				subStale[name] = true
@@ -140,6 +155,26 @@ func subscriptionURLs(name string) ([]subURL, error) {
 		return nil, errors.New("does not hold an http or https URL")
 	}
 	return out, nil
+}
+
+// ownInbound tells whether the proxy can be an inbound of this Xray: on
+// loopback. A proxy elsewhere that refuses is down, and the start falls back
+// to fetching directly at once, as before.
+func ownInbound(u *url.URL) bool {
+	h := u.Hostname()
+	ip := net.ParseIP(h)
+	return h == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// unheard tells whether nothing listens on the host:port: a connection there
+// is refused, not merely slow, as a remote proxy that is down would be.
+func unheard(host string) bool {
+	c, err := net.DialTimeout("tcp", host, time.Second)
+	if err != nil {
+		return errors.Is(err, syscall.ECONNREFUSED)
+	}
+	_ = c.Close()
+	return false
 }
 
 // get tries the URLs in turn, from the first, the preferred one, on every
@@ -373,7 +408,11 @@ func supervise(src, run string, extra []string, s subSettings) error {
 		return err
 	}
 	subsDue = time.Now().Add(s.interval) // fetched at start
-	timer := time.NewTimer(next(s))
+	first := next(s)
+	if subWait {
+		first = 0
+	}
+	timer := time.NewTimer(first)
 	// The gateway's rounds, when the config has one (gateway_agent.go).
 	var gwC <-chan time.Time
 	gwTimer := time.NewTimer(gwFirstRound)
@@ -502,6 +541,14 @@ func geoRestart(src, run string, extra []string) bool {
 // directory now holds the config resolved on it, and whether the runtime
 // directory holds a whole config, the old one or the new.
 func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
+	if subWait && s.proxy != nil {
+		// Xray is starting: its inbound listens within moments, and a fetch
+		// before then would go directly, as the start's would have.
+		for end := time.Now().Add(subRetry); unheard(s.proxy.Host) && time.Now().Before(end); {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	subWait = false
 	// Before their interval, only those holding nothing or only their cache;
 	// the rest keep their due time.
 	all := !time.Now().Before(subsDue)
