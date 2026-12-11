@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/morzecrew/platform-images/shared/go/envconf"
@@ -115,6 +116,24 @@ func TestOwnGeodata(t *testing.T) {
 	for n, want := range map[string]string{"geoip.dat": "pinned", "geosite.dat": "own"} {
 		if b, err := os.ReadFile(filepath.Join(active, n)); err != nil || string(b) != want {
 			t.Errorf("active/%s: %q, %v; want %q", n, b, err, want)
+		}
+	}
+}
+
+func TestSplitResolvers(t *testing.T) {
+	got, err := splitResolvers(" TS.net.=100.100.100.100, corp.example=192.0.2.53 ")
+	if err != nil || len(got) != 2 || got[0].domain != "ts.net" || got[0].addr.String() != "100.100.100.100" ||
+		got[1].domain != "corp.example" || got[1].addr.String() != "192.0.2.53" {
+		t.Fatalf("splitResolvers = %v, %v", got, err)
+	}
+	if got, err := splitResolvers(""); err != nil || got != nil {
+		t.Fatalf("splitResolvers(\"\") = %v, %v", got, err)
+	}
+	long := strings.Repeat("a", 64) + ".example"
+	for _, bad := range []string{"ts.net", "=100.100.100.100", "ts.net=host", `t"s=1.1.1.1`, "a b=1.1.1.1",
+		"ts..net=1.1.1.1", long + "=1.1.1.1", "ts.net=fe80::1%en0", "ts.net=fe80::1%en0\nquit"} {
+		if _, err := splitResolvers(bad); err == nil {
+			t.Errorf("splitResolvers(%q) took it", bad)
 		}
 	}
 }
