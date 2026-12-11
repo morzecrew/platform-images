@@ -118,3 +118,19 @@ func TestOwnGeodata(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitResolvers(t *testing.T) {
+	got, err := splitResolvers(" TS.net.=100.100.100.100, corp.example=192.0.2.53 ")
+	if err != nil || len(got) != 2 || got[0].domain != "ts.net" || got[0].addr.String() != "100.100.100.100" ||
+		got[1].domain != "corp.example" || got[1].addr.String() != "192.0.2.53" {
+		t.Fatalf("splitResolvers = %v, %v", got, err)
+	}
+	if got, err := splitResolvers(""); err != nil || got != nil {
+		t.Fatalf("splitResolvers(\"\") = %v, %v", got, err)
+	}
+	for _, bad := range []string{"ts.net", "=100.100.100.100", "ts.net=host", `t"s=1.1.1.1`, "a b=1.1.1.1"} {
+		if _, err := splitResolvers(bad); err == nil {
+			t.Errorf("splitResolvers(%q) took it", bad)
+		}
+	}
+}

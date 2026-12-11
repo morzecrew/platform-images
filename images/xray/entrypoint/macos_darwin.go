@@ -5,7 +5,8 @@ package main
 // a Mac"). Xray is found beside this binary and its geodata in
 // ../share/xray, as the image lays them out. XRAY_TUN_SYSTEM_DNS points the
 // system resolver at the tun inbound's gateway for as long as Xray runs,
-// which Xray's own autoSystemDnsToGateway does only on Linux and FreeBSD.
+// which Xray's own autoSystemDnsToGateway does only on Linux and FreeBSD, and
+// XRAY_TUN_SYSTEM_DNS_SPLIT leaves some domains to resolvers of their own.
 
 import (
 	"crypto/rand"
@@ -36,7 +37,8 @@ func init() {
 		img.Bin = filepath.Join(filepath.Dir(exe), "xray")
 		ownGeo = filepath.Join(filepath.Dir(exe), "..", "share", "xray")
 	}
-	img.Settings = append(img.Settings, envconf.Setting{Name: "XRAY_TUN_SYSTEM_DNS"})
+	img.Settings = append(img.Settings, envconf.Setting{Name: "XRAY_TUN_SYSTEM_DNS"},
+		envconf.Setting{Name: "XRAY_TUN_SYSTEM_DNS_SPLIT"})
 }
 
 // ownGeodata points Xray at the image's geodata when nothing else does.
@@ -82,9 +84,11 @@ func systemDNS(configs []*envconf.Config) error {
 	if err != nil {
 		return err
 	}
-	id := make([]byte, 16)
-	_, _ = rand.Read(id)
-	key := fmt.Sprintf("State:/Network/Service/%X-%X-%X-%X-%X/DNS", id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
+	split, err := splitResolvers(img.Get("XRAY_TUN_SYSTEM_DNS_SPLIT"))
+	if err != nil {
+		return err
+	}
+	key := serviceKey()
 
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -98,10 +102,16 @@ func systemDNS(configs []*envconf.Config) error {
 		w.Close()
 		return fmt.Errorf("XRAY_TUN_SYSTEM_DNS: scutil: %v", err)
 	}
-	// A supplemental resolver matching every name, "", ordered before the
-	// default one: that alone makes it the first. No IPv4 entity, so nothing
-	// about the primary service or the default route changes.
-	fmt.Fprintf(w, "d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nadd %s temporary\n", gw, key)
+	// A supplemental resolver matching every name, "", with the lowest order,
+	// so it is the first even beside another that matches every name, such as
+	// a mesh VPN's. No IPv4 entity, so nothing about the primary service or
+	// the default route changes. Each split domain gets a resolver of its own:
+	// a name under it matches that domain, which is longer than "", and goes
+	// there whatever the order.
+	fmt.Fprintf(w, "d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nd.add SearchOrder # 1\nadd %s temporary\n", gw, key)
+	for _, r := range split {
+		fmt.Fprintf(w, "d.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * %s\nd.add SearchOrder # 2\nadd %s temporary\n", r.addr, r.domain, serviceKey())
+	}
 	if err := firstResolverIs(gw.String(), 5*time.Second); err != nil {
 		w.Close()
 		return fmt.Errorf("XRAY_TUN_SYSTEM_DNS: %v", err)
@@ -114,7 +124,40 @@ func systemDNS(configs []*envconf.Config) error {
 	}
 	w.Close()
 	fmt.Fprintf(os.Stderr, "xray-entrypoint: the system resolver is %s, the tun inbound's gateway, while Xray runs (%s)\n", gw, key)
+	for _, r := range split {
+		fmt.Fprintf(os.Stderr, "xray-entrypoint: names under %s go to %s\n", r.domain, r.addr)
+	}
 	return nil
+}
+
+// serviceKey is a temporary DNS entry's key, under a random service id.
+func serviceKey() string {
+	id := make([]byte, 16)
+	_, _ = rand.Read(id)
+	return fmt.Sprintf("State:/Network/Service/%X-%X-%X-%X-%X/DNS", id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
+}
+
+type splitResolver struct {
+	domain string
+	addr   netip.Addr
+}
+
+// splitResolvers reads XRAY_TUN_SYSTEM_DNS_SPLIT: <domain>=<address> pairs,
+// by spaces or commas, such as "ts.net=100.100.100.100".
+func splitResolvers(v string) ([]splitResolver, error) {
+	var out []splitResolver
+	for _, pair := range strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == ',' }) {
+		domain, a, _ := strings.Cut(pair, "=")
+		domain = strings.Trim(strings.ToLower(domain), ".")
+		addr, err := netip.ParseAddr(a)
+		if err != nil || domain == "" || strings.ContainsFunc(domain, func(r rune) bool {
+			return !(r == '.' || r == '-' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+		}) {
+			return nil, fmt.Errorf("XRAY_TUN_SYSTEM_DNS_SPLIT takes <domain>=<address> pairs, not %q", pair)
+		}
+		out = append(out, splitResolver{domain, addr.Unmap()})
+	}
+	return out, nil
 }
 
 // tunResolver is the address Xray answers DNS on through the tun inbound on

@@ -1375,17 +1375,26 @@ Xray's own `dns` then needs servers given by address. With none, or with
 
 Before it starts Xray, the entrypoint starts `scutil` and writes a temporary
 entry through its stdin: `State:/Network/Service/<random id>/DNS`, with
-`ServerAddresses` and `SupplementalMatchDomains` holding the empty domain,
-which matches every name. configd orders that resolver before the network's,
-and `scutil --dns` lists it first. No IPv4 entry goes with it, so the primary
+`ServerAddresses`, `SupplementalMatchDomains` holding the empty domain,
+which matches every name, and `SearchOrder` 1. configd orders that resolver
+before the network's, and before another that matches every name too, such
+as a mesh VPN's (its order is in the hundred thousands), and `scutil --dns`
+lists it first. No IPv4 entry goes with it, so the primary
 service and the default route stay as they are. configd removes a temporary
 entry when the session that added it ends, and the one open end of `scutil`'s
 stdin is passed to Xray across the exec: the session ends when Xray exits,
 by a `kill -9` too, and the network's resolver is back.
 
+- **Some domains to their own resolver** with `XRAY_TUN_SYSTEM_DNS_SPLIT`:
+  `<domain>=<address>` pairs, by spaces or commas, such as
+  `ts.net=100.100.100.100` for a mesh VPN's names. Each is one more
+  temporary entry in the same session, matching its domain alone, so names
+  under it go to that address however the orders compare, and it goes when
+  Xray does. The address must be reachable around the TUN, as the mesh VPN's
+  own interface makes its resolver.
 - **Refused at start (78)** when not root, when the config has no tun
-  inbound or more than one, or when the entry is not the first resolver
-  within 5 seconds, such as behind another resolver that matches every name.
+  inbound or more than one, when `XRAY_TUN_SYSTEM_DNS_SPLIT` is not pairs, or
+  when the entry is not the first resolver within 5 seconds.
 - **A variable, not the config,** because the same config serves the Linux
   image, where `autoSystemDnsToGateway` makes Xray refuse to start in a
   container without systemd-resolved, and whether the Mac's resolver
@@ -1413,6 +1422,7 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_GATEWAY_STATUS` | `/run/gateway/status.json` | Where the agent writes its status, in a directory 65532 can write: the image's, or a tmpfs on it. |
 | `XRAY_GEODATA_DIR` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where fetched geodata is kept, such as `/var/lib/xray/geodata` with a volume on `/var/lib/xray`. Needed by `XRAY_GEOIP` and `XRAY_GEOSITE`. |
 | `XRAY_TUN_SYSTEM_DNS` | unset | macOS only: `1` makes the tun inbound's gateway the [system resolver](#the-system-resolver) while Xray runs. |
+| `XRAY_TUN_SYSTEM_DNS_SPLIT` | unset | macOS only, with `XRAY_TUN_SYSTEM_DNS`: `<domain>=<address>` pairs whose names go to that address instead, such as `ts.net=100.100.100.100`. |
 
 A value set to the empty string takes the default. A bad URL, timeout or
 expression refuses at start (78), so it is found at deployment rather than as
@@ -1556,9 +1566,10 @@ and tzdata current.
 - `smoke-darwin.sh`: the darwin manifest, unpacked, as root on a disposable
   Mac, which CI's is. Xray's TUN up with its address and routes,
   `generate_204` answering 204 through it, `XRAY_TUN_SYSTEM_DNS`'s entry the
-  first resolver and a lookup through it reaching the `dns` outbound, then a
-  `kill -9` of Xray, after which the utun, its routes and the entry are gone
-  and the network's resolver answers again.
+  first resolver and a lookup through it reaching the `dns` outbound,
+  `XRAY_TUN_SYSTEM_DNS_SPLIT`'s resolver for its domain, then a `kill -9` of
+  Xray, after which the utun, its routes and both entries are gone and the
+  network's resolver answers again.
 - `smoke-gateway.sh`: a gateway end to end, on loopback, with no image but
   this one: a relay in front of two stand-in server groups, each an Xray of
   this image letting the relay in by its derived id, with its own exit and,

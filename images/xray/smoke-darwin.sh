@@ -75,6 +75,7 @@ cat >"${WORK}/etc/config.json" <<EOF
 EOF
 env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin \
 	XRAY_SOURCE_DIR="${WORK}/etc" XRAY_RUNTIME_DIR="${WORK}/run" XRAY_TUN_SYSTEM_DNS=1 \
+	XRAY_TUN_SYSTEM_DNS_SPLIT=split.test=192.0.2.53 \
 	"${BIN}/xray-entrypoint" run >"${WORK}/xray.log" 2>&1 &
 PID=$!
 for _ in $(seq 40); do
@@ -107,6 +108,12 @@ resolves www.example.com || fail "the system resolver does not resolve www.examp
 grep -q "accepted udp:${GW}:53 \[tun -> dns\]" "${WORK}/access.log" || fail "the lookup did not cross ${TUN}"
 pass "the system resolver is ${GW}, and a lookup through it crosses ${TUN} to the dns outbound"
 
+split_resolver() { # XRAY_TUN_SYSTEM_DNS_SPLIT's: a resolver for split.test at 192.0.2.53
+	scutil --dns | awk '/^resolver #/ { d = n = 0 } /domain +: split\.test$/ { d = 1 } /nameserver\[0\] : 192\.0\.2\.53$/ { n = 1 } d && n { f = 1 } END { exit !f }'
+}
+split_resolver || fail "no resolver for split.test at 192.0.2.53: $(scutil --dns | head -40)"
+pass "names under split.test have a resolver of their own, 192.0.2.53"
+
 # The scutil session the entrypoint started, now Xray's child.
 SCUTIL="$(pgrep -P "${PID}" -x scutil)" || fail "no scutil session under Xray"
 kill -9 "${PID}"
@@ -123,6 +130,7 @@ routes_gone || fail "routes on ${TUN} outlived Xray"
 [ "$(route_if 203.0.113.1)" = "${PHYS}" ] || fail "203.0.113.1 is routed to $(route_if 203.0.113.1), not ${PHYS}"
 [ "$(first_resolver)" = "${BASE}" ] || fail "the first resolver after Xray is $(first_resolver), not ${BASE}"
 ! scutil --dns | grep -q "${GW}" || fail "${GW} is still a resolver"
+! split_resolver || fail "split.test's resolver outlived Xray"
 ! kill -0 "${SCUTIL}" 2>/dev/null || fail "Xray's scutil session (${SCUTIL}) outlived it"
 resolves www.example.org || fail "nothing resolves after Xray"
 pass "after kill -9: ${TUN}, its routes and the resolver are gone, and ${BASE} resolves again"
