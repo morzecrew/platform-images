@@ -635,6 +635,14 @@ passes; otherwise it keeps the config it runs, and says so. With a
 subscription, the entrypoint stays as Xray's parent: it passes `SIGTERM` and
 `SIGINT` on, and Xray's own exit ends the container with Xray's status.
 
+- **At start, before Xray listens.** When nothing listens on
+  `XRAY_SUBSCRIPTION_PROXY` yet (a connection there is refused, as an inbound
+  of this Xray's is before Xray runs), the start fetches nothing, neither
+  through it nor directly, where a TUN's own resolver isn't up either. Xray
+  starts at once on the cache below, or on no outbounds, and the URLs are
+  fetched through the inbound as soon as it listens, then Xray restarts on
+  what they serve. A proxy that is up, or merely slow, is fetched through at
+  start as before.
 - **At start, unreachable.** When no URL answers: the copy in
   `XRAY_SUBSCRIPTION_CACHE`, the last outbounds `xray run -test` passed, kept
   as `<file name>.json` there (two subscriptions whose files share a name are
