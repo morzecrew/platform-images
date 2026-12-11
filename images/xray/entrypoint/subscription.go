@@ -90,7 +90,7 @@ func subscription(name string) (envconf.Resolution, error) {
 	}
 	body, seen := subs[name]
 	if !seen {
-		if subProxy != nil && unheard(subProxy.Host) {
+		if subProxy != nil && ownInbound(subProxy) && unheard(subProxy.Host) {
 			subWait = true
 			err = errors.New("fetched once Xray listens on XRAY_SUBSCRIPTION_PROXY, as it starts")
 		} else {
@@ -155,6 +155,15 @@ func subscriptionURLs(name string) ([]subURL, error) {
 		return nil, errors.New("does not hold an http or https URL")
 	}
 	return out, nil
+}
+
+// ownInbound tells whether the proxy can be an inbound of this Xray: on
+// loopback. A proxy elsewhere that refuses is down, and the start falls back
+// to fetching directly at once, as before.
+func ownInbound(u *url.URL) bool {
+	h := u.Hostname()
+	ip := net.ParseIP(h)
+	return h == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // unheard tells whether nothing listens on the host:port: a connection there

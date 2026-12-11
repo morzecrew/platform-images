@@ -380,14 +380,15 @@ func TestSubscriptionStartsThroughTheProxy(t *testing.T) {
 func TestSubscriptionWaitsForItsOwnProxy(t *testing.T) {
 	subs, subWait = map[string][]byte{}, false
 	defer func() { subs, subWait, subProxy = map[string][]byte{}, false, nil }()
+	_, u, n := subServer(t, 200, subConfig)
+	file := urlFile(t, u)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	subProxy, _ = url.Parse("socks5h://" + l.Addr().String())
-	_ = l.Close()
-	_, u, n := subServer(t, 200, subConfig)
-	res, err := subscription(urlFile(t, u))
+	_ = l.Close() // just before, so nothing else takes the port
+	res, err := subscription(file)
 	if outs, _ := res.Value.([]any); err != nil || len(outs) != 0 || *n != 0 || !subWait {
 		t.Fatalf("at start, nothing on the proxy: %v, %v, %d requests, wait %v", res.Value, err, *n, subWait)
 	}
