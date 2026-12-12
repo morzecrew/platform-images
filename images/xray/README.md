@@ -704,9 +704,11 @@ The token stops one device's config from being served to another; `issued`
 stops an older one from coming back. A client that pins the key
 (`XRAY_SUBSCRIPTION_PIN`) refuses a config that is unsigned, signed by
 another key or for another token, or issued before the one it runs on, and
-keeps what it has. When that one was issued is kept beside the cache as
-`<file name>.issued`, and in memory alone without a cache. A refused config
-is not fetched again directly; the next URL is tried.
+keeps what it has. The cache keeps when its config was issued, in the same
+file (`{"issued": …, "outbounds": […]}`), written only once Xray runs on it;
+without a cache, only memory does. With a pin, a cached copy that was not
+signed (the bare array an unpinned client keeps) is not used. A refused
+config is not fetched again directly; the next URL is tried.
 
 The pin is a list, so a key rotates without a client cut off: add the new
 key to the clients, switch the servers to it, then drop the old one.

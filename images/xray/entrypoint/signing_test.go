@@ -142,21 +142,32 @@ func TestSignedSubscriptionsGoForward(t *testing.T) {
 	}
 }
 
-// The issued time is kept beside the cache, and only goes forward.
-func TestIssuedIsKeptBesideTheCache(t *testing.T) {
+// The cache keeps when its config was issued, with the config, and only a
+// later time; with a pin, a copy that was not signed is not used.
+func TestTheCacheKeepsWhenItsConfigWasIssued(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XRAY_SUBSCRIPTION_CACHE", dir)
-	t.Cleanup(func() { subIssued = map[string]int64{} })
 	name := "/run/secrets/subscription_url"
-	subIssued = map[string]int64{}
-	takeIssued(name, 1700000600)
-	takeIssued(name, 1700000000)
-	subIssued = map[string]int64{}
-	if n := readIssued(name); n != 1700000600 {
-		t.Fatalf("read back %d", n)
+	t.Cleanup(func() { subIssued, subs = map[string]int64{}, map[string][]byte{} })
+	subIssued, subs = map[string]int64{}, map[string][]byte{name: []byte(`[{"protocol": "vless", "tag": "dotdash-1"}]`)}
+	if !takeIssued(name, 1700000600) || takeIssued(name, 1700000000) || takeIssued(name, 1700000600) {
+		t.Fatal("takeIssued took a time not later than the one it had")
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "subscription_url.issued")); err != nil || string(b) != "1700000600\n" {
-		t.Fatalf("the file: %q %v", b, err)
+	writeCaches()
+	if b, _ := os.ReadFile(filepath.Join(dir, "subscription_url.json")); !strings.HasPrefix(string(b), `{"issued": 1700000600, "outbounds": [`) {
+		t.Fatalf("the cache: %s", b)
+	}
+	pinned(t, pinOf(bytes.Repeat([]byte{1}, keySize)))
+	if b, issued, err := readCache(name); err != nil || issued != 1700000600 || !strings.Contains(string(b), "dotdash-1") {
+		t.Fatalf("pinned, a signed copy: %s %d %v", b, issued, err)
+	}
+	write(t, filepath.Join(dir, "subscription_url.json"), `[{"protocol": "vless", "tag": "dotdash-1"}]`, 0o600)
+	if b, _, err := readCache(name); b != nil || err == nil || !strings.Contains(err.Error(), "not signed, and XRAY_SUBSCRIPTION_PIN is set") {
+		t.Fatalf("pinned, an unsigned copy: %s %v", b, err)
+	}
+	subPins = nil
+	if b, issued, err := readCache(name); err != nil || issued != 0 || b == nil {
+		t.Fatalf("unpinned, an unsigned copy: %s %d %v", b, issued, err)
 	}
 }
 
@@ -186,6 +197,12 @@ func TestSubscriptionSignRefusals(t *testing.T) {
 	if _, err := parsePins("AAAA"); err == nil || !strings.Contains(err.Error(), "pin 1 is not one subscription-pin prints") {
 		t.Errorf("a short pin: %v", err)
 	}
+	if _, err := parsePins(" , "); err == nil || !strings.Contains(err.Error(), "holds no pin") {
+		t.Errorf("a pin setting with no pin: %v", err)
+	}
+	if p, err := parsePins(""); err != nil || p != nil {
+		t.Errorf("no pin setting: %v %v", p, err)
+	}
 }
 
 // A cached copy is held to the same allowlist as a fetched config.
@@ -194,12 +211,12 @@ func TestACachedCopyIsHeldToTheAllowlist(t *testing.T) {
 	t.Setenv("XRAY_SUBSCRIPTION_CACHE", dir)
 	name := "/run/secrets/subscription_url"
 	write(t, filepath.Join(dir, "subscription_url.json"), `[{"protocol": "freedom", "tag": "dotdash-x"}]`, 0o600)
-	if b := readCache(name); b != nil {
+	if b, _, err := readCache(name); b != nil || err == nil {
 		t.Fatalf("a cached freedom outbound was used: %s", b)
 	}
 	write(t, filepath.Join(dir, "subscription_url.json"), `[{"protocol": "vless", "tag": "dotdash-1"}]`, 0o600)
-	if b := readCache(name); b == nil {
-		t.Fatal("a cached vless outbound was not used")
+	if b, _, err := readCache(name); b == nil || err != nil {
+		t.Fatalf("a cached vless outbound was not used: %v", err)
 	}
 }
 
@@ -211,6 +228,20 @@ func TestSubscriptionSignFitsAClient(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if rc := signCmd([]string{key, sigToken, "1"}, strings.NewReader(body), &out, &errOut); rc == 0 || out.Len() != 0 ||
 		!strings.Contains(errOut.String(), "over the") {
+		t.Fatalf("%d %q", rc, errOut.String())
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+// An envelope that could not be written is a failure, not an empty success.
+func TestSubscriptionSignFailsOnAWriteError(t *testing.T) {
+	key := write(t, filepath.Join(t.TempDir(), "key"), sigSeed, 0o600)
+	var errOut bytes.Buffer
+	if rc := signCmd([]string{key, sigToken, "1"}, strings.NewReader(sigBody), failingWriter{}, &errOut); rc == 0 ||
+		!strings.Contains(errOut.String(), "could not be written") {
 		t.Fatalf("%d %q", rc, errOut.String())
 	}
 }

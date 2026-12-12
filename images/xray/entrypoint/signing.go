@@ -64,8 +64,8 @@ const (
 var subPins [][]byte
 
 // When the config each subscription runs on was issued, by the path of the
-// file naming its URLs: a pinned client takes none issued earlier. Kept
-// beside the cache as <file name>.issued, and in memory alone without one.
+// file naming its URLs: a pinned client takes none issued earlier. The cache
+// keeps it with the config, so one can't be written without the other.
 var subIssued = map[string]int64{}
 
 var tokenRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -175,7 +175,10 @@ func signCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "FATAL: the signed config would be %d bytes, over the %d a client takes\n", len(out), subMax)
 		return envconf.ExConfig
 	}
-	fmt.Fprint(stdout, out)
+	if _, err := io.WriteString(stdout, out); err != nil {
+		fmt.Fprintf(stderr, "FATAL: the envelope could not be written (%v)\n", err)
+		return 1
+	}
 	return 0
 }
 
@@ -189,6 +192,9 @@ func parsePins(s string) ([][]byte, error) {
 			return nil, fmt.Errorf("XRAY_SUBSCRIPTION_PIN: pin %d is not one subscription-pin prints, 44 base64 characters", i+1)
 		}
 		out = append(out, b)
+	}
+	if len(out) == 0 && strings.TrimSpace(s) != "" {
+		return nil, errors.New("XRAY_SUBSCRIPTION_PIN holds no pin; unset it to take unsigned subscriptions")
 	}
 	return out, nil
 }
@@ -251,43 +257,13 @@ func verified(token string, e envelope) bool {
 		mldsa.Verify(ml, msg, sig[ed25519.SignatureSize:], &mldsa.Options{}) == nil
 }
 
-// issuedFile is where the cache keeps when name's config was issued.
-func issuedFile(name string) string {
-	if p := cacheFile(name); p != "" {
-		return strings.TrimSuffix(p, ".json") + ".issued"
-	}
-	return ""
-}
-
-// readIssued is when the config name ran on last was issued, from beside the
-// cache; 0 with none.
-func readIssued(name string) int64 {
-	p := issuedFile(name)
-	if p == "" {
-		return 0
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return 0
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "subscription: %s: the issued time beside XRAY_SUBSCRIPTION_CACHE is not a number; any signed config is taken\n", name)
-		return 0
-	}
-	return n
-}
-
 // takeIssued records that name runs on a config issued then, when that is
-// later than what it ran on: in memory, and beside the cache.
-func takeIssued(name string, issued int64) {
+// later than what it ran on, and says whether it was. The cache keeps it
+// with the config, written once Xray runs on both (writeCaches).
+func takeIssued(name string, issued int64) bool {
 	if issued <= subIssued[name] {
-		return
+		return false
 	}
 	subIssued[name] = issued
-	if p := issuedFile(name); p != "" {
-		if err := replaceFile(p, []byte(strconv.FormatInt(issued, 10)+"\n")); err != nil {
-			fmt.Fprintf(os.Stderr, "subscription: %s: XRAY_SUBSCRIPTION_CACHE could not be written (%v)\n", name, envconf.Cause(err))
-		}
-	}
+	return true
 }

@@ -90,7 +90,10 @@ func subscription(name string) (envconf.Resolution, error) {
 	}
 	body, seen := subs[name]
 	if !seen {
-		subIssued[name] = readIssued(name)
+		// The cache's copy, and when it was issued: no config issued
+		// earlier is taken now.
+		cached, floor, cacheErr := readCache(name)
+		subIssued[name] = floor
 		var issued int64
 		if subProxy != nil && ownInbound(subProxy) && unheard(subProxy.Host) {
 			subWait = true
@@ -103,7 +106,10 @@ func subscription(name string) (envconf.Resolution, error) {
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: %v\n", name, err)
-			if body = readCache(name); body != nil {
+			if cacheErr != nil {
+				fmt.Fprintf(os.Stderr, "subscription: %s: the copy in XRAY_SUBSCRIPTION_CACHE is not used: %v\n", name, cacheErr)
+			}
+			if body = cached; body != nil {
 				subStale[name] = true
 				fmt.Fprintf(os.Stderr, "subscription: %s: starting on the copy in XRAY_SUBSCRIPTION_CACHE\n", name)
 			}
@@ -366,21 +372,33 @@ func cacheFile(name string) string {
 	return filepath.Join(dir, filepath.Base(name)+".json")
 }
 
-func readCache(name string) []byte {
+// readCache is the cache's copy of name's outbounds, and when the config they
+// came in was issued: an object {"issued": <unix seconds>, "outbounds": [...]}
+// for a signed one, the bare array otherwise, so 0. With a pin, an unsigned
+// copy is not used: it was never checked. No cache, or none for name, is
+// nil and no error.
+func readCache(name string) ([]byte, int64, error) {
 	p := cacheFile(name)
 	if p == "" {
-		return nil
+		return nil, 0, nil
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return nil
+		return nil, 0, nil
 	}
-	b, err = outbounds(append(append([]byte(`{"outbounds":`), b...), '}'))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "subscription: %s: the copy in XRAY_SUBSCRIPTION_CACHE is not used: %v\n", name, err)
-		return nil
+	var signed struct {
+		Issued    int64           `json:"issued"`
+		Outbounds json.RawMessage `json:"outbounds"`
 	}
-	return b
+	if json.Unmarshal(b, &signed) == nil && signed.Issued > 0 {
+		b = signed.Outbounds
+	} else if len(subPins) > 0 {
+		return nil, 0, errors.New("it was not signed, and XRAY_SUBSCRIPTION_PIN is set")
+	}
+	if b, err = outbounds(append(append([]byte(`{"outbounds":`), b...), '}')); err != nil {
+		return nil, 0, err
+	}
+	return b, signed.Issued, nil
 }
 
 // writeCaches keeps every subscription that holds outbounds. A failure is
@@ -390,6 +408,9 @@ func writeCaches() {
 		p := cacheFile(name)
 		if p == "" || b == nil {
 			continue
+		}
+		if issued := subIssued[name]; issued > 0 {
+			b = fmt.Appendf(nil, `{"issued": %d, "outbounds": %s}`, issued, b)
 		}
 		if err := replaceFile(p, b); err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: XRAY_SUBSCRIPTION_CACHE could not be written (%v)\n", name, envconf.Cause(err))
@@ -627,10 +648,11 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 	changed := false
 	// When each config fetched was issued, taken once Xray runs on it.
 	taken := map[string]int64{}
-	take := func() {
+	take := func() (later bool) {
 		for name, issued := range taken {
-			takeIssued(name, issued)
+			later = takeIssued(name, issued) || later
 		}
+		return later
 	}
 	for _, name := range names {
 		us, err := subscriptionURLs(name)
@@ -650,7 +672,11 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 		}
 	}
 	if !changed {
-		take()
+		// A config issued later, with the same outbounds: the cache keeps
+		// the later time.
+		if take() {
+			writeCaches()
+		}
 		return false, true
 	}
 	ok, intact, err := reload(src, run, extra)
@@ -659,8 +685,8 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 		subs = old
 		return false, intact
 	}
-	writeCaches()
 	take()
+	writeCaches()
 	for _, c := range running {
 		for _, r := range c.Refs {
 			if r.Kind == "$subscription" {
