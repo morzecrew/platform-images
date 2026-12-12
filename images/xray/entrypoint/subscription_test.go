@@ -45,14 +45,14 @@ func urlFile(t *testing.T, u string) string {
 
 func TestFetchTakesTheOutbounds(t *testing.T) {
 	_, u, _ := subServer(t, 200, subConfig)
-	b, err := fetch(u, nil)
+	b, _, err := fetch(u, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(string(b), `[{"protocol":"vless",`) || !strings.HasSuffix(string(b), `{"protocol":"dns","tag":"dns-out"}]`) {
 		t.Fatalf("outbounds: %s", b)
 	}
-	again, _ := fetch(u, nil)
+	again, _, _ := fetch(u, nil)
 	if string(again) != string(b) {
 		t.Fatal("two fetches of one config differ")
 	}
@@ -61,7 +61,7 @@ func TestFetchTakesTheOutbounds(t *testing.T) {
 func TestFetchTakesWhatDotdashServes(t *testing.T) {
 	body := `{"outbounds": [{"protocol": "vless", "tag": "a"}, {"protocol": "hysteria", "tag": "b"}, {"protocol": "dns", "tag": "dns-out"}]}`
 	_, u, _ := subServer(t, 200, body)
-	if _, err := fetch(u, nil); err != nil {
+	if _, _, err := fetch(u, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -88,7 +88,7 @@ func TestFetchRefusesWithoutTheURL(t *testing.T) {
 		{200, strings.Repeat(" ", subMax+1), "serves more than"},
 	} {
 		_, u, _ := subServer(t, c.status, c.body)
-		_, err := fetch(u, nil)
+		_, _, err := fetch(u, nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%d %.20q: %v, want %q", c.status, c.body, err, c.want)
 		}
@@ -99,7 +99,7 @@ func TestFetchRefusesWithoutTheURL(t *testing.T) {
 			w.Header().Set("Location", loc)
 			w.WriteHeader(http.StatusFound)
 		}))
-		_, err := fetch(redir.URL+"/x", nil)
+		_, _, err := fetch(redir.URL+"/x", nil)
 		redir.Close()
 		if err == nil || err.Error() != "answered 302 Found" {
 			t.Errorf("a redirect to %s: %v", loc, err)
@@ -122,7 +122,7 @@ func TestFetchRefusesWithoutTheURL(t *testing.T) {
 				c.Close()
 			}
 		}()
-		_, err = fetch("http://"+ln.Addr().String()+"/sub/0123456789abcdef?key=fedcba9876543210", nil)
+		_, _, err = fetch("http://"+ln.Addr().String()+"/sub/0123456789abcdef?key=fedcba9876543210", nil)
 		ln.Close()
 		if err == nil || strings.Contains(err.Error(), "0123456789abcdef") || strings.Contains(err.Error(), "fedcba9876543210") {
 			t.Errorf("answered %.20q: %v", answer, err)
@@ -130,7 +130,7 @@ func TestFetchRefusesWithoutTheURL(t *testing.T) {
 	}
 	srv, u, _ := subServer(t, 200, subConfig)
 	srv.Close()
-	_, err := fetch(u, nil)
+	_, _, err := fetch(u, nil)
 	if err == nil || strings.Contains(err.Error(), "0123456789abcdef") {
 		t.Fatalf("an unreachable URL: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestFetchThroughTheProxy(t *testing.T) {
 	}))
 	defer proxy.Close()
 	p, _ := url.Parse(proxy.URL)
-	if _, err := fetch("http://sub.example.net/0123", p); err != nil || !via {
+	if _, _, err := fetch("http://sub.example.net/0123", p); err != nil || !via {
 		t.Fatalf("through the proxy: %v, via %v", err, via)
 	}
 }
@@ -156,16 +156,16 @@ func TestARefusedBodyIsNotFetchedDirectly(t *testing.T) {
 	_, u, direct := subServer(t, 200, refused)
 	proxy, _, _ := subServer(t, 200, refused)
 	p, _ := url.Parse(proxy.URL)
-	if _, err := getURL("f", u, p); err == nil || !strings.Contains(err.Error(), `is "freedom"`) || *direct != 0 {
+	if _, _, err := getURL("f", u, p); err == nil || !strings.Contains(err.Error(), `is "freedom"`) || *direct != 0 {
 		t.Fatalf("a refused body: %v, %d direct fetch(es)", err, *direct)
 	}
 	proxy.Close()
-	if _, err := getURL("f", u, p); err == nil || *direct != 1 {
+	if _, _, err := getURL("f", u, p); err == nil || *direct != 1 {
 		t.Fatalf("a proxy that is down: %v, %d direct fetch(es)", err, *direct)
 	}
 	empty, _, _ := subServer(t, 200, "")
 	p, _ = url.Parse(empty.URL)
-	if _, err := getURL("f", u, p); err == nil || *direct != 2 {
+	if _, _, err := getURL("f", u, p); err == nil || *direct != 2 {
 		t.Fatalf("an empty body through the proxy: %v, %d direct fetch(es)", err, *direct)
 	}
 }
@@ -342,7 +342,7 @@ func TestSubscriptionTriesEachURLInTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	us, _ := subscriptionURLs(f)
-	if _, err := get(f, us, nil); err == nil || err.Error() != "none of its 2 URLs served a config" {
+	if _, _, err := get(f, us, nil); err == nil || err.Error() != "none of its 2 URLs served a config" {
 		t.Fatalf("all down: %v", err)
 	}
 	if res, err := subscription(f); err != nil || res.Note != "2 outbound(s)" || !subStale[f] {
@@ -357,7 +357,7 @@ func TestSubscriptionURLAndSettings(t *testing.T) {
 	if err != nil || len(us) != 1 || us[0].url != one {
 		t.Fatalf("one URL: %v, %v", us, err)
 	}
-	if _, err := get("f", us, nil); err == nil || err.Error() != "answered 404 Not Found" {
+	if _, _, err := get("f", us, nil); err == nil || err.Error() != "answered 404 Not Found" {
 		t.Fatalf("one URL down: %v", err)
 	}
 	// A line refused is named by its number, never by what it holds.

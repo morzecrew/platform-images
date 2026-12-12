@@ -1,0 +1,188 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	sigSeed  = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+	sigToken = "0123456789abcdef0123456789abcdef"
+	sigBody  = `{"outbounds": [{"tag": "dotdash-1-reality", "protocol": "vless"}, {"tag": "dns-out", "protocol": "dns"}]}`
+)
+
+// signedBody is what subscription-sign prints for body, and the pin of the key
+// it signed with.
+func signedBody(t *testing.T, token string, issued, body string) (string, string) {
+	t.Helper()
+	key := write(t, filepath.Join(t.TempDir(), "key"), sigSeed+"\n", 0o600)
+	var out, errOut bytes.Buffer
+	if rc := signCmd([]string{key, token, issued}, strings.NewReader("\n"+body+"\n"), &out, &errOut); rc != 0 {
+		t.Fatalf("subscription-sign: %d %s", rc, errOut.String())
+	}
+	pin, err := subscriptionPin(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.String(), pin
+}
+
+func pinned(t *testing.T, pins ...string) {
+	t.Helper()
+	keys, err := parsePins(strings.Join(pins, " "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subPins = keys
+	t.Cleanup(func() { subPins = nil })
+}
+
+func TestSignedSubscriptions(t *testing.T) {
+	env, pin := signedBody(t, sigToken, "1700000000", sigBody)
+	var e envelope
+	if err := json.Unmarshal([]byte(env), &e); err != nil || e.Version == nil || *e.Version != 1 || e.Issued != 1700000000 ||
+		string(e.Body) != sigBody {
+		t.Fatalf("the envelope: %v %s", err, env)
+	}
+	u := "https://sub.example.net/" + sigToken
+	other := "https://sub.example.net/fedcba9876543210fedcba9876543210"
+	tampered := strings.Replace(env, `"vless"`, `"freedom"`, 1)
+	future := strings.Replace(env, `"issued": 1700000000`, `"issued": 1800000000`, 1)
+	v2 := strings.Replace(env, `"dotdash_subscription": 1`, `"dotdash_subscription": 2`, 1)
+	_, otherPin := func() (string, string) {
+		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
+		return "", base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey))
+	}()
+
+	// No pin: a bare config as it is, an envelope unwrapped unchecked.
+	for _, c := range []struct{ name, served string }{{"bare", sigBody}, {"signed", env}, {"tampered", tampered}} {
+		b, issued, err := unwrap(u, []byte(c.served))
+		if err != nil || issued != 0 || !strings.Contains(string(b), `"outbounds"`) {
+			t.Errorf("no pin, %s: %s %d %v", c.name, b, issued, err)
+		}
+	}
+	// A pin: only a signature by a pinned key, for this URL's token.
+	pinned(t, otherPin, pin)
+	if b, issued, err := unwrap(u, []byte(env)); err != nil || issued != 1700000000 || string(b) != sigBody {
+		t.Errorf("pinned, signed: %s %d %v", b, issued, err)
+	}
+	if _, _, err := unwrap(u+".json", []byte(env)); err != nil {
+		t.Errorf("pinned, the .json URL: %v", err)
+	}
+	for _, c := range []struct{ name, u, served, want string }{
+		{"bare", u, sigBody, "not signed, and XRAY_SUBSCRIPTION_PIN is set"},
+		{"a changed body", u, tampered, "signature is not from a key in XRAY_SUBSCRIPTION_PIN"},
+		{"a changed issued", u, future, "signature is not from a key"},
+		{"another device's", other, env, "signature is not from a key"},
+		{"no token in the URL", "https://sub.example.net/sub", env, "signature is not from a key"},
+		{"version 2", u, v2, "version 2, which this image does not read"},
+	} {
+		if _, _, err := unwrap(c.u, []byte(c.served)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("pinned, %s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	pinned(t, otherPin)
+	if _, _, err := unwrap(u, []byte(env)); err == nil {
+		t.Error("signed by a key not pinned, and taken")
+	}
+}
+
+// A pinned client takes no config issued before the one it runs on, from any
+// of its URLs, and the next URL is tried; through the proxy, a refused one is
+// not fetched again directly.
+func TestSignedSubscriptionsGoForward(t *testing.T) {
+	older, pin := signedBody(t, sigToken, "1700000000", sigBody)
+	newer, _ := signedBody(t, sigToken, "1700000600", sigBody)
+	pinned(t, pin)
+	subIssued = map[string]int64{"f": 1700000300}
+	t.Cleanup(func() { subIssued = map[string]int64{} })
+	tokenServer := func(body string) (string, *int) {
+		_, u, n := subServer(t, 200, body)
+		return strings.TrimSuffix(u, "/0123456789abcdef0123456789abcdef") + "/" + sigToken, n
+	}
+	oldURL, _ := tokenServer(older)
+	newURL, _ := tokenServer(newer)
+	if _, _, err := get("f", []subURL{{1, oldURL}}, nil); err == nil ||
+		!strings.Contains(err.Error(), "issued at 1700000000, before the one it runs on (1700000300)") {
+		t.Fatalf("an older config: %v", err)
+	}
+	b, issued, err := get("f", []subURL{{1, oldURL}, {2, newURL}}, nil)
+	if err != nil || issued != 1700000600 || !strings.Contains(string(b), "dotdash-1-reality") {
+		t.Fatalf("the next URL's newer config: %s %d %v", b, issued, err)
+	}
+	// Unsigned through the proxy: refused, and not fetched directly.
+	bare, direct := tokenServer(sigBody)
+	proxy, _, _ := subServer(t, 200, sigBody)
+	p, _ := url.Parse(proxy.URL)
+	if _, _, err := getURL("f", bare, p); err == nil || *direct != 0 {
+		t.Fatalf("an unsigned config through the proxy: %v, %d direct fetch(es)", err, *direct)
+	}
+}
+
+// The issued time is kept beside the cache, and only goes forward.
+func TestIssuedIsKeptBesideTheCache(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XRAY_SUBSCRIPTION_CACHE", dir)
+	t.Cleanup(func() { subIssued = map[string]int64{} })
+	name := "/run/secrets/subscription_url"
+	subIssued = map[string]int64{}
+	takeIssued(name, 1700000600)
+	takeIssued(name, 1700000000)
+	subIssued = map[string]int64{}
+	if n := readIssued(name); n != 1700000600 {
+		t.Fatalf("read back %d", n)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "subscription_url.issued")); err != nil || string(b) != "1700000600\n" {
+		t.Fatalf("the file: %q %v", b, err)
+	}
+}
+
+func TestSubscriptionSignRefusals(t *testing.T) {
+	dir := t.TempDir()
+	good := write(t, filepath.Join(dir, "good"), sigSeed, 0o600)
+	short := write(t, filepath.Join(dir, "short"), "secretvalue", 0o600)
+	for _, c := range []struct {
+		name string
+		args []string
+		in   string
+		want string
+	}{
+		{"a key in place of its path", []string{sigSeed, sigToken, "1"}, "{}", "not shown in case it is the key itself"},
+		{"a token that is not one", []string{good, "xyz", "1"}, "{}", "not 32 lowercase hex"},
+		{"issued not a number", []string{good, sigToken, "soon"}, "{}", "seconds since 1970"},
+		{"a key that is not a seed", []string{short, sigToken, "1"}, "{}", "does not hold an Ed25519 seed"},
+		{"a body that is not JSON", []string{good, sigToken, "1"}, "{", "not JSON"},
+	} {
+		var out, errOut bytes.Buffer
+		rc := signCmd(c.args, strings.NewReader(c.in), &out, &errOut)
+		if rc == 0 || !strings.Contains(errOut.String(), c.want) || strings.Contains(errOut.String(), "secretvalue") ||
+			strings.Contains(errOut.String(), sigSeed[8:]) || out.Len() != 0 {
+			t.Errorf("%s: %d %q", c.name, rc, errOut.String())
+		}
+	}
+	if _, err := parsePins("AAAA"); err == nil || !strings.Contains(err.Error(), "key 1 is not an Ed25519 public key") {
+		t.Errorf("a short pin: %v", err)
+	}
+}
+
+// A cached copy is held to the same allowlist as a fetched config.
+func TestACachedCopyIsHeldToTheAllowlist(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XRAY_SUBSCRIPTION_CACHE", dir)
+	name := "/run/secrets/subscription_url"
+	write(t, filepath.Join(dir, "subscription_url.json"), `[{"protocol": "freedom", "tag": "dotdash-x"}]`, 0o600)
+	if b := readCache(name); b != nil {
+		t.Fatalf("a cached freedom outbound was used: %s", b)
+	}
+	write(t, filepath.Join(dir, "subscription_url.json"), `[{"protocol": "vless", "tag": "dotdash-1"}]`, 0o600)
+	if b := readCache(name); b == nil {
+		t.Fatal("a cached vless outbound was not used")
+	}
+}
