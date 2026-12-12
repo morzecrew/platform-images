@@ -22,6 +22,8 @@
 //	xray-entrypoint gateway-status             print a gateway's groups, healthy
 //	                                           while its agent's rounds run
 //	                                           (gateway_agent.go)
+//	xray-entrypoint links                      print the observatory's last
+//	                                           probe of each outbound (links.go)
 //	xray-entrypoint <anything else...>         exec xray with those arguments
 //
 // Xray reads no value from a file and expands no variable, so a secret can
@@ -101,6 +103,7 @@ var img = &envconf.Image{
 		{Name: "XRAY_GEODATA_DIR", Default: ""},
 		{Name: "XRAY_GATEWAY_INTERVAL", Default: "1m"},
 		{Name: "XRAY_GATEWAY_STATUS", Default: "/run/gateway/status.json"},
+		{Name: "XRAY_METRICS_URL", Default: ""},
 	},
 	Upstream: map[string]bool{
 		"XRAY_LOCATION_ASSET": true, "XRAY_LOCATION_CERT": true,
@@ -132,6 +135,9 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "gateway-status" {
 		os.Exit(gatewayStatusCmd(os.Stdout))
+	}
+	if len(args) > 0 && args[0] == "links" {
+		os.Exit(linksCmd(os.Stdout))
 	}
 	if len(args) > 0 {
 		if derive, ok := clientValues[args[0]]; ok {

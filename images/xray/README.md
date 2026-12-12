@@ -1333,6 +1333,37 @@ a usage error.
 ms=$(/opt/xray/xray-entrypoint dial "$host:$port") || ms=
 ```
 
+## Links
+
+`xray-entrypoint links` prints what Xray's observatory reports of each
+outbound it probes, read from Xray's metrics listener at
+`XRAY_METRICS_URL`. The config needs `"metrics": {"tag": "metrics",
+"listen": "127.0.0.1:7893"}` and an `observatory` or `burstObservatory`.
+
+```text
+LINK                   STATE  PROBE
+dotdash-relay-1-hy2    up     142 ms  fastest
+dotdash-relay-1        up     155 ms
+dotdash-relay-1-xhttp  down   -
+```
+
+- **Order.** Live outbounds first, fastest first, then the rest by name.
+- **`fastest`** marks a live outbound with the least delay: what a
+  `leastPing` balancer over all of them picks for a new connection, unless
+  another ties with it, when the balancer may take that one.
+- **`PROBE`** is a probe's time: one request through the outbound, its
+  connection included, so more than a round trip. An `observatory` gives
+  its last probe. A `burstObservatory` gives the average of the samples it
+  keeps (`sampling`), and counts the outbound up while any of them got
+  through; with `sampling: 1` that is the last probe.
+- **A down outbound's reason** is shown from an `observatory`. A
+  `burstObservatory` keeps none.
+- **The listener is read-only**, but it also serves Go's `/debug/pprof`, so
+  keep it on loopback or a private network.
+
+It exits 1 and says why when `XRAY_METRICS_URL` is unset, the listener does
+not answer, or nothing has been probed yet, as in the first minute.
+
 ## On a Mac
 
 The index holds a `darwin/arm64` manifest beside `linux/amd64` and
@@ -1432,6 +1463,7 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_GEOSITE` | unset | `<url> <sha256>`: a [`geosite.dat`](#geodata-from-a-url) fetched in place of the image's. |
 | `XRAY_GATEWAY_INTERVAL` | `1m` | How often a [gateway's agent](#the-agent) fetches its groups' lists. A Go duration, 1s or more. |
 | `XRAY_GATEWAY_STATUS` | `/run/gateway/status.json` | Where the agent writes its status, in a directory 65532 can write: the image's, or a tmpfs on it. |
+| `XRAY_METRICS_URL` | unset | Xray's [metrics](#links) listener, such as `http://127.0.0.1:7893`, that `links` reads. |
 | `XRAY_GEODATA_DIR` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where fetched geodata is kept, such as `/var/lib/xray/geodata` with a volume on `/var/lib/xray`. Needed by `XRAY_GEOIP` and `XRAY_GEOSITE`. |
 | `XRAY_TUN_SYSTEM_DNS` | unset | macOS only: `1` makes the tun inbound's gateway the [system resolver](#the-system-resolver) while Xray runs. |
 | `XRAY_TUN_SYSTEM_DNS_SPLIT` | unset | macOS only, with `XRAY_TUN_SYSTEM_DNS`: `<domain>=<address>` pairs whose names go to that address instead, such as `ts.net=100.100.100.100`. |
@@ -1475,7 +1507,7 @@ and in the healthcheck's output.
 
 Any first argument other than `run`, `healthcheck`, `fetch`, `dial`,
 `vless-encryption`, `reality-password`, `relay-id`, `hysteria2-pin`,
-`hysteria2-auth` or `gateway-status` goes straight to `xray`, so
+`hysteria2-auth`, `gateway-status` or `links` goes straight to `xray`, so
 upstream's tools work:
 
 ```sh
