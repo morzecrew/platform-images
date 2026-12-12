@@ -129,8 +129,10 @@ type subURL struct {
 
 // subscriptionURLs reads the file's http or https URLs, one a line, in the
 // order they are tried: one subscription served by several hosts, so one
-// down or blocked leaves the others. Blank lines and # comments are skipped;
-// a line it refuses is named by its number, never by what it holds.
+// down or blocked leaves the others. Plain http is for a loopback or private
+// IP address only: anywhere else, whoever is on the path could rewrite the
+// body. Blank lines and # comments are skipped; a line it refuses is named
+// by its number, never by what it holds.
 func subscriptionURLs(name string) ([]subURL, error) {
 	s, err := envconf.ReadSecret(name)
 	if err != nil {
@@ -148,6 +150,11 @@ func subscriptionURLs(name string) ([]subURL, error) {
 		u, err := url.Parse(line)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return nil, fmt.Errorf("line %d: not an http or https URL", n)
+		}
+		if ip := net.ParseIP(u.Hostname()); u.Scheme == "http" && (ip == nil || !(ip.IsLoopback() || ip.IsPrivate())) {
+			// A name is refused too: through XRAY_SUBSCRIPTION_PROXY, socks5h,
+			// it resolves at the proxy, where its address can't be checked.
+			return nil, fmt.Errorf("line %d: an http URL whose host is not a loopback or private IP address; use https", n)
 		}
 		out = append(out, subURL{n, line})
 	}
@@ -263,8 +270,15 @@ func fetch(u string, proxy *url.URL) (_ []byte, err error) {
 	return outbounds(b)
 }
 
+// The protocols a subscription's outbounds may use: what dotdash serves,
+// VLESS and Hysteria2 (Xray's "hysteria"), and a dns outbound tagged
+// dns-out. Anything else, a freedom, socks or blackhole outbound, would let
+// whoever served the body route the client's traffic, so it is refused and
+// Xray keeps what it has.
+var subProtocols = map[string]bool{"vless": true, "hysteria": true}
+
 // outbounds takes the "outbounds" of an Xray config: at least one, each an
-// object with a protocol.
+// object with a protocol subProtocols allows, or dns tagged dns-out.
 func outbounds(b []byte) ([]byte, error) {
 	var c struct {
 		Outbounds []map[string]any `json:"outbounds"`
@@ -276,8 +290,16 @@ func outbounds(b []byte) ([]byte, error) {
 		return nil, errors.New("serves an Xray config with no outbounds")
 	}
 	for i, o := range c.Outbounds {
-		if p, _ := o["protocol"].(string); p == "" {
+		p, _ := o["protocol"].(string)
+		tag, _ := o["tag"].(string)
+		switch {
+		case p == "":
 			return nil, fmt.Errorf("serves an Xray config whose outbound %d has no protocol", i+1)
+		case subProtocols[p] || (p == "dns" && tag == "dns-out"):
+		case tag == "":
+			return nil, fmt.Errorf("outbound %d is %q, which a dotdash subscription never serves", i+1, p)
+		default:
+			return nil, fmt.Errorf("outbound %d (%q) is %q, which a dotdash subscription never serves", i+1, tag, p)
 		}
 	}
 	return json.Marshal(c.Outbounds)

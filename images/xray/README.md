@@ -622,6 +622,21 @@ https://sub-a.example.net/<token>
 https://sub-b.example.net/<token>
 ```
 
+Plain `http` is accepted only when the host is a loopback or private IP
+address, such as a test rig's; a name is refused, since through a `socks5h`
+proxy it resolves where its address can't be checked. Anywhere else, use
+`https`: whoever is on the path could rewrite the body.
+
+A config is taken only when every outbound is `vless`, `hysteria` (Xray's
+name for Hysteria2), or `dns` tagged `dns-out`, which is what dotdash serves.
+Another outbound, such as `freedom`, `socks` or `blackhole`, would let
+whoever serves the body route this Xray's traffic, so the fetch is refused
+and Xray keeps what it has:
+
+```text
+subscription: /run/secrets/subscription_url: outbound 3 ("dotdash-x") is "freedom", which a dotdash subscription never serves; Xray keeps what it has
+```
+
 The URLs are fetched at start, and again every `XRAY_SUBSCRIPTION_INTERVAL`:
 each fetch tries them in turn, from the first every time, as the preferred
 one, and takes the first that serves a config. Each goes through

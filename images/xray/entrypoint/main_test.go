@@ -508,9 +508,11 @@ func TestProxyRefusals(t *testing.T) {
 				t.Fatalf("err = %v\nwant %q", err, tc.want)
 			}
 			// Fragments too: a message that quoted part of the value would
-			// carry one of these.
+			// carry one of these. Not in the file's path, whose temporary
+			// directory's random digits can hold one.
+			msg := strings.ReplaceAll(err.Error(), file, "")
 			for _, s := range []string{user, pass, "alice", "s3cret", "7f3a", "9c2e", "1234"} {
-				if strings.Contains(err.Error(), s) {
+				if strings.Contains(msg, s) {
 					t.Errorf("error %q carries %q", err, s)
 				}
 			}

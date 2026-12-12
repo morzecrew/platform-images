@@ -42,6 +42,7 @@ PROBE_HU_PORT=$((BASE + 20))
 PROBE_HP_PORT=$((BASE + 21))
 ACCT_SOCKS_PORT=$((BASE + 22))
 ACCT_HTTP_PORT=$((BASE + 23))
+SUB_VLESS_PORT=$((BASE + 24))
 HTTPD_PID=""
 TLSD_PID=""
 ALL_OUTPUT=""
@@ -735,21 +736,30 @@ echo "ok: fetch goes only through a proxy: a dead one exits 1, none at all 2"
 
 # $subscription: the outbounds of the Xray config a URL serves, fetched again
 # every XRAY_SUBSCRIPTION_INTERVAL. The probe port goes to a balancer of the
-# subscription's tags; its first config has one freedom outbound to the
-# target, its second one blackhole outbound, its third one Xray refuses. The
-# file's first URL is down, so each fetch goes on to its second.
+# subscription's tags. A subscription may only hold VLESS, Hysteria2 and a
+# dns-out outbound, so its first config has one VLESS outbound to this Xray's
+# own VLESS inbound, which goes on to the target; its second, one VLESS
+# outbound to a port nothing listens on; its third, one Xray refuses; its
+# fourth, a freedom outbound, which the fetcher refuses. The file's first URL
+# is down, so each fetch goes on to its second.
 SUB_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+SUB_ID="$(cat /proc/sys/kernel/random/uuid)"
 SECRETS+=("${SUB_TOKEN}")
 serve() { printf '{"outbounds": [%s]}\n' "$1" >"${WORK}/www/${SUB_TOKEN}.json"; }
-serve '{"tag": "sub-a", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:'"${TARGET_PORT}"'", "finalRules": [{"action": "allow"}]}}'
+vless() { printf '{"tag": "%s", "protocol": "vless", "settings": {"address": "127.0.0.1", "port": %s, "id": "%s", "encryption": "none"}}' "$1" "$2" "${SUB_ID}"; }
+serve "$(vless sub-a "${SUB_VLESS_PORT}")"
 printf 'http://127.0.0.1:1/%s.json\n# a spare\nhttp://127.0.0.1:%s/%s.json\n' "${SUB_TOKEN}" "${TARGET_PORT}" "${SUB_TOKEN}" \
 	>"${WORK}/secrets/subscription_url"
 mkdir -p "${WORK}/sub"
 cat >"${WORK}/sub/10-local.json" <<EOF
-{"inbounds": [{"listen": "127.0.0.1", "port": ${PROBE_PORT}, "protocol": "http"}],
- "outbounds": [{"tag": "block", "protocol": "blackhole"}],
+{"inbounds": [{"listen": "127.0.0.1", "port": ${PROBE_PORT}, "protocol": "http"},
+   {"listen": "127.0.0.1", "port": ${SUB_VLESS_PORT}, "protocol": "vless", "tag": "sub-in",
+    "settings": {"clients": [{"id": "${SUB_ID}"}], "decryption": "none"}}],
+ "outbounds": [{"tag": "block", "protocol": "blackhole"},
+   {"tag": "to-target", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:${TARGET_PORT}", "finalRules": [{"action": "allow"}]}}],
  "routing": {"balancers": [{"tag": "sub", "selector": ["sub-"]}],
-   "rules": [{"type": "field", "network": "tcp", "balancerTag": "sub"}]}}
+   "rules": [{"type": "field", "inboundTag": ["sub-in"], "outboundTag": "to-target"},
+     {"type": "field", "network": "tcp", "balancerTag": "sub"}]}}
 EOF
 printf '{"outbounds": {"$subscription": "/run/secrets/subscription_url"}}\n' >"${WORK}/sub/20-sub.json"
 
@@ -776,22 +786,28 @@ expect_in "the summary names the subscription and its outbounds, not the URL" "$
 	"outbounds <- \$subscription /run/secrets/subscription_url 1 outbound(s)"
 expect_in "the URL that is down is named by its line" "${logs}" \
 	"subscription: /run/secrets/subscription_url: line 1: could not be fetched"
-[ "$(via "${PROBE_PORT}")" = 200 ] || fail "the subscription's freedom outbound did not reach the target"
+[ "$(via "${PROBE_PORT}")" = 200 ] || fail "the subscription's VLESS outbound did not reach the target"
 echo "ok: a \$subscription's outbound, from its second URL, carries the balancer's traffic"
 out="$(hc -e XRAY_HEALTHCHECK_PROXY=)" || fail "liveness under the entrypoint: ${out}"
 echo "ok: liveness passes with Xray the entrypoint's child"
 
-serve '{"tag": "sub-b", "protocol": "blackhole"}'
+serve "$(vless sub-b 1)"
 wait_sub "1 outbound(s); restarting Xray on it"
 sleep 1
-[ "$(via "${PROBE_PORT}")" != 200 ] || fail "the changed subscription did not take the freedom outbound away"
+[ "$(via "${PROBE_PORT}")" != 200 ] || fail "the changed subscription did not take the working outbound away"
 echo "ok: a changed subscription restarts Xray on its outbounds"
 
-serve '{"tag": "sub-c", "protocol": "nonsense"}'
+serve '{"tag": "sub-c", "protocol": "vless", "streamSettings": {"network": "nonsense"}}'
 wait_sub "Xray keeps the config it runs"
 [ "$(via "${PROBE_PORT}")" != 200 ] || fail "a refused subscription changed what Xray runs"
 [ "$("${ENGINE}" inspect -f '{{.State.Running}}' "${CTR}")" = true ] || fail "Xray stopped after a refused subscription"
 echo "ok: a subscription xray run -test refuses leaves Xray on the config it runs"
+
+serve '{"tag": "sub-d", "protocol": "freedom"}'
+wait_sub 'outbound 1 ("sub-d") is "freedom", which a dotdash subscription never serves'
+wait_sub "Xray keeps what it has"
+[ "$("${ENGINE}" inspect -f '{{.State.Running}}' "${CTR}")" = true ] || fail "Xray stopped after a subscription the fetcher refused"
+echo "ok: a subscription with an outbound dotdash never serves is refused, and Xray keeps what it has"
 ALL_OUTPUT+="$("${ENGINE}" logs "${CTR}" 2>&1)"
 "${ENGINE}" rm -f "${CTR}" >/dev/null
 
