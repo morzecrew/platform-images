@@ -168,8 +168,14 @@ func signCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "FATAL: signing failed (%v)\n", err)
 		return envconf.ExConfig
 	}
-	fmt.Fprintf(stdout, "{\"dotdash_subscription\": 1, \"issued\": %d, \"body\": %s, \"key\": \"%s\", \"sig\": \"%s\"}\n",
+	out := fmt.Sprintf("{\"dotdash_subscription\": 1, \"issued\": %d, \"body\": %s, \"key\": \"%s\", \"sig\": \"%s\"}\n",
 		issued, body, base64.StdEncoding.EncodeToString(key.public()), base64.StdEncoding.EncodeToString(sig))
+	// A client takes no answer over subMax, the envelope included.
+	if len(out) > subMax {
+		fmt.Fprintf(stderr, "FATAL: the signed config would be %d bytes, over the %d a client takes\n", len(out), subMax)
+		return envconf.ExConfig
+	}
+	fmt.Fprint(stdout, out)
 	return 0
 }
 
@@ -280,7 +286,7 @@ func takeIssued(name string, issued int64) {
 	}
 	subIssued[name] = issued
 	if p := issuedFile(name); p != "" {
-		if err := os.WriteFile(p, []byte(strconv.FormatInt(issued, 10)+"\n"), 0o600); err != nil {
+		if err := replaceFile(p, []byte(strconv.FormatInt(issued, 10)+"\n")); err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: XRAY_SUBSCRIPTION_CACHE could not be written (%v)\n", name, envconf.Cause(err))
 		}
 	}

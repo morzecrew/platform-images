@@ -202,3 +202,15 @@ func TestACachedCopyIsHeldToTheAllowlist(t *testing.T) {
 		t.Fatal("a cached vless outbound was not used")
 	}
 }
+
+// A config that fits alone but not in its envelope is refused, as a client
+// would refuse the envelope.
+func TestSubscriptionSignFitsAClient(t *testing.T) {
+	key := write(t, filepath.Join(t.TempDir(), "key"), sigSeed, 0o600)
+	body := `{"outbounds": [], "pad": "` + strings.Repeat("x", subMax-40) + `"}`
+	var out, errOut bytes.Buffer
+	if rc := signCmd([]string{key, sigToken, "1"}, strings.NewReader(body), &out, &errOut); rc == 0 || out.Len() != 0 ||
+		!strings.Contains(errOut.String(), "over the") {
+		t.Fatalf("%d %q", rc, errOut.String())
+	}
+}

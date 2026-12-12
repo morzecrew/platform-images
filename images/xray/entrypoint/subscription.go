@@ -391,25 +391,28 @@ func writeCaches() {
 		if p == "" || b == nil {
 			continue
 		}
-		err := func() error {
-			f, err := os.CreateTemp(filepath.Dir(p), ".subscription-*")
-			if err != nil {
-				return err
-			}
-			defer os.Remove(f.Name())
-			if _, err := f.Write(b); err != nil {
-				f.Close()
-				return err
-			}
-			if err := f.Close(); err != nil {
-				return err
-			}
-			return os.Rename(f.Name(), p)
-		}()
-		if err != nil {
+		if err := replaceFile(p, b); err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: XRAY_SUBSCRIPTION_CACHE could not be written (%v)\n", name, envconf.Cause(err))
 		}
 	}
+}
+
+// replaceFile writes p whole or not at all: a temporary file beside it,
+// renamed over it.
+func replaceFile(p string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(p), ".subscription-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), p)
 }
 
 // The loop's settings, checked before anything is fetched.
