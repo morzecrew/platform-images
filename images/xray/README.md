@@ -1335,7 +1335,7 @@ ms=$(/opt/xray/xray-entrypoint dial "$host:$port") || ms=
 
 ## Links
 
-`xray-entrypoint links` prints what Xray's observatory last measured of each
+`xray-entrypoint links` prints what Xray's observatory reports of each
 outbound it probes, read from Xray's metrics listener at
 `XRAY_METRICS_URL`. The config needs `"metrics": {"tag": "metrics",
 "listen": "127.0.0.1:7893"}` and an `observatory` or `burstObservatory`.
@@ -1348,10 +1348,14 @@ dotdash-relay-1-xhttp  down   -
 ```
 
 - **Order.** Live outbounds first, fastest first, then the rest by name.
-- **`fastest`** marks what a `leastPing` balancer over all of them picks for
-  a new connection.
-- **`PROBE`** is the last probe's time: one request through the outbound,
-  its connection included, so more than a round trip.
+- **`fastest`** marks a live outbound with the least delay: what a
+  `leastPing` balancer over all of them picks for a new connection, unless
+  another ties with it, when the balancer may take that one.
+- **`PROBE`** is a probe's time: one request through the outbound, its
+  connection included, so more than a round trip. An `observatory` gives
+  its last probe. A `burstObservatory` gives the average of the samples it
+  keeps (`sampling`), and counts the outbound up while any of them got
+  through; with `sampling: 1` that is the last probe.
 - **A down outbound's reason** is shown from an `observatory`. A
   `burstObservatory` keeps none.
 - **The listener is read-only**, but it also serves Go's `/debug/pprof`, so

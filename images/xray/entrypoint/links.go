@@ -1,12 +1,12 @@
 package main
 
-// xray-entrypoint links prints what Xray's observatory last measured of each
+// xray-entrypoint links prints what Xray's observatory reports of each
 // outbound it probes, read from Xray's metrics listener (XRAY_METRICS_URL,
-// its config's "metrics"), fastest first: whether the last probe got
-// through, and how long it took. The fastest live one is what a leastPing
-// balancer over them all picks for a new connection. A burstObservatory
-// keeps no time or error of a probe, so neither is shown; an observatory's
-// last error is.
+// its config's "metrics"), fastest first: up or down, and the probe's time.
+// An observatory reports its last probe; a burstObservatory the average of
+// the samples it keeps, up while any of them got through, and no probe's
+// time or error. The fastest live one is what a leastPing balancer over them
+// all picks for a new connection, unless another ties with it.
 
 import (
 	"cmp"
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -37,11 +38,19 @@ func linksCmd(w io.Writer) int {
 		fmt.Fprintln(w, "links: XRAY_METRICS_URL is unset: set it to Xray's metrics listener, such as http://127.0.0.1:7893")
 		return 1
 	}
-	url := strings.TrimSuffix(base, "/") + "/debug/vars"
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		fmt.Fprintln(w, "links: XRAY_METRICS_URL is not an http:// or https:// URL")
+		return 1
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/") + "/debug/vars"
+	u.RawPath = ""
+	// Shown masks a password and query values in what is printed.
+	shown := envconf.Shown(u)
 	c := &http.Client{Timeout: 5 * time.Second}
-	resp, err := c.Get(url)
+	resp, err := c.Get(u.String())
 	if err != nil {
-		fmt.Fprintf(w, "links: cannot read Xray's metrics at %s (%v): is Xray running, with \"metrics\" listening there?\n", url, envconf.Cause(err))
+		fmt.Fprintf(w, "links: cannot read Xray's metrics at %s (%v): is Xray running, with \"metrics\" listening there?\n", shown, envconf.Cause(err))
 		return 1
 	}
 	defer resp.Body.Close()
@@ -49,11 +58,11 @@ func linksCmd(w io.Writer) int {
 		Observatory map[string]linkStatus `json:"observatory"`
 	}
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(w, "links: %s answered %s\n", url, resp.Status)
+		fmt.Fprintf(w, "links: %s answered %s\n", shown, resp.Status)
 		return 1
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&vars); err != nil {
-		fmt.Fprintf(w, "links: %s is not Xray's metrics: %v\n", url, err)
+		fmt.Fprintf(w, "links: %s is not Xray's metrics: %v\n", shown, err)
 		return 1
 	}
 	if len(vars.Observatory) == 0 {
@@ -70,7 +79,7 @@ func writeLinks(w io.Writer, obs map[string]linkStatus) {
 		s.Tag = cmp.Or(s.Tag, tag)
 		links = append(links, s)
 	}
-	// Live ones first, fastest first, then the rest by name.
+	// Live ones first, fastest first, ties and the rest by name.
 	slices.SortFunc(links, func(a, b linkStatus) int {
 		if a.Alive != b.Alive {
 			if a.Alive {

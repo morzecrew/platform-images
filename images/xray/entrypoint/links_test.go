@@ -53,6 +53,8 @@ func TestLinksCmd(t *testing.T) {
 		{"", "XRAY_METRICS_URL is unset", 1},
 		{empty.URL, "no outbound probed yet", 1},
 		{"http://127.0.0.1:1", "cannot read Xray's metrics at http://127.0.0.1:1/debug/vars", 1},
+		{"http://u:secret@127.0.0.1:1/?k=key", "cannot read Xray's metrics at http://u:xxxxx@127.0.0.1:1/debug/vars?k=xxxxx", 1},
+		{"127.0.0.1:7893", "is not an http:// or https:// URL", 1},
 	} {
 		t.Setenv("XRAY_METRICS_URL", c.url)
 		var b bytes.Buffer
