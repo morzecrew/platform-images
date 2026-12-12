@@ -58,6 +58,14 @@ func TestFetchTakesTheOutbounds(t *testing.T) {
 	}
 }
 
+func TestFetchTakesWhatDotdashServes(t *testing.T) {
+	body := `{"outbounds": [{"protocol": "vless", "tag": "a"}, {"protocol": "hysteria", "tag": "b"}, {"protocol": "dns", "tag": "dns-out"}]}`
+	_, u, _ := subServer(t, 200, body)
+	if _, err := fetch(u, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFetchRefusesWithoutTheURL(t *testing.T) {
 	for _, c := range []struct {
 		status int
@@ -68,6 +76,14 @@ func TestFetchRefusesWithoutTheURL(t *testing.T) {
 		{200, "dmxlc3M6Ly8=", "serves no Xray config"},
 		{200, `{"outbounds": []}`, "no outbounds"},
 		{200, `{"outbounds": [{"tag": "x"}]}`, "outbound 1 has no protocol"},
+		// Only what dotdash serves: a body that could route traffic elsewhere
+		// is refused, its tag and protocol quoted.
+		{200, `{"outbounds": [{"protocol": "vless"}, {"protocol": "freedom", "tag": "dotdash-x"}]}`,
+			`outbound 2 ("dotdash-x") is "freedom", which a dotdash subscription never serves`},
+		{200, `{"outbounds": [{"protocol": "blackhole"}]}`, `outbound 1 is "blackhole", which`},
+		{200, `{"outbounds": [{"protocol": "socks", "tag": "a\nb"}]}`, `outbound 1 ("a\nb") is "socks", which`},
+		{200, `{"outbounds": [{"protocol": "dns", "tag": "dotdash-x"}]}`, `outbound 1 ("dotdash-x") is "dns", which`},
+		{200, `{"outbounds": [{"protocol": "dns"}]}`, `outbound 1 is "dns", which`},
 		{200, strings.Repeat(" ", subMax+1), "serves more than"},
 	} {
 		_, u, _ := subServer(t, c.status, c.body)
@@ -329,10 +345,21 @@ func TestSubscriptionURLAndSettings(t *testing.T) {
 		{"# comment\nhttps://sub.example.net/0123456789abcdef\n\nsub.example.net/0123456789abcdef", "line 4: not an http or https URL"},
 		{many, fmt.Sprintf("line %d: URL %d, where %d is the most", subMaxURLs+1, subMaxURLs+1, subMaxURLs)},
 		{"\n# none\n", "does not hold an http or https URL"},
+		// Plain http only to a loopback or private IP address, never a name.
+		{"http://sub.example.net/0123456789abcdef", "line 1: an http URL whose host is not a loopback or private IP address; use https"},
+		{"http://203.0.113.7:8088/0123456789abcdef", "line 1: an http URL whose host is not a loopback or private IP address; use https"},
+		{"http://localhost:8088/0123456789abcdef", "line 1: an http URL whose host is not a loopback or private IP address; use https"},
+		{"https://sub.example.net/0123456789abcdef\nhttp://[2001:db8::1]/0123456789abcdef", "line 2: an http URL whose host is not a loopback or private IP address; use https"},
 	} {
 		_, err := subscriptionURLs(urlFile(t, c.file))
 		if err == nil || err.Error() != c.want || strings.Contains(err.Error(), "0123456789abcdef") {
 			t.Errorf("%.30q: %v, want %q", c.file, err, c.want)
+		}
+	}
+	for _, ok := range []string{"http://127.0.0.1:8088/x", "http://10.1.0.4:8089/x", "http://172.17.0.1:8088/x",
+		"http://192.168.1.2/x", "http://[::1]/x", "http://[fd00::2]/x", "https://203.0.113.7/x"} {
+		if _, err := subscriptionURLs(urlFile(t, ok)); err != nil {
+			t.Errorf("%s: %v", ok, err)
 		}
 	}
 	for _, c := range []struct{ interval, proxy, want string }{
@@ -367,8 +394,8 @@ func TestSubscriptionStartsThroughTheProxy(t *testing.T) {
 	defer proxy.Close()
 	subProxy, _ = url.Parse(proxy.URL)
 	defer func() { subProxy = nil }()
-	// Only the proxy knows the name.
-	res, err := subscription(urlFile(t, "http://sub.invalid/0123"))
+	// Only the proxy reaches the address, which nothing here serves.
+	res, err := subscription(urlFile(t, "http://10.255.255.1/0123"))
 	if outs, _ := res.Value.([]any); err != nil || len(outs) != 2 {
 		t.Fatalf("at start through the proxy: %v, %v", res.Value, err)
 	}
