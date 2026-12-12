@@ -98,6 +98,7 @@ var img = &envconf.Image{
 		{Name: "XRAY_SUBSCRIPTION_INTERVAL", Default: "1h"},
 		{Name: "XRAY_SUBSCRIPTION_PROXY", Default: ""},
 		{Name: "XRAY_SUBSCRIPTION_CACHE", Default: ""},
+		{Name: "XRAY_SUBSCRIPTION_PIN", Default: ""},
 		{Name: "XRAY_GEOIP", Default: ""},
 		{Name: "XRAY_GEOSITE", Default: ""},
 		{Name: "XRAY_GEODATA_DIR", Default: ""},
@@ -136,6 +137,9 @@ func main() {
 	if len(args) > 0 && args[0] == "gateway-status" {
 		os.Exit(gatewayStatusCmd(os.Stdout))
 	}
+	if len(args) > 0 && args[0] == "subscription-sign" {
+		os.Exit(signCmd(args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(args) > 0 && args[0] == "links" {
 		os.Exit(linksCmd(os.Stdout))
 	}
@@ -173,7 +177,7 @@ func start(extra []string) error {
 	if err != nil {
 		return err
 	}
-	subProxy = subSet.proxy
+	subProxy, subPins = subSet.proxy, subSet.pins
 	if err := geodataSettings(src, run); err != nil {
 		return err
 	}
@@ -1293,6 +1297,7 @@ var wgKeyNameRE = regexp.MustCompile(`^[A-Za-z]{1,24}$`)
 var clientValues = map[string]func(file string) (string, error){
 	"vless-encryption": vlessEncryptionFile,
 	"reality-password": realityPassword,
+	"subscription-pin": subscriptionPin,
 }
 
 // Prints the value and a newline and nothing else, reading the secret from a

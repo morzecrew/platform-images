@@ -90,15 +90,30 @@ func subscription(name string) (envconf.Resolution, error) {
 	}
 	body, seen := subs[name]
 	if !seen {
+		// The cache's copy, and when it was issued: no config issued
+		// earlier is taken now.
+		// Unpinned, there is no floor, so no unchecked config is written with
+		// a signed one's time.
+		cached, floor, cacheErr := readCache(name)
+		if len(subPins) > 0 {
+			subIssued[name] = floor
+		}
+		var issued int64
 		if subProxy != nil && ownInbound(subProxy) && unheard(subProxy.Host) {
 			subWait = true
 			err = errors.New("fetched once Xray listens on XRAY_SUBSCRIPTION_PROXY, as it starts")
 		} else {
-			body, err = get(name, us, subProxy)
+			body, issued, err = get(name, us, subProxy)
+		}
+		if err == nil {
+			takeIssued(name, issued)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: %v\n", name, err)
-			if body = readCache(name); body != nil {
+			if cacheErr != nil {
+				fmt.Fprintf(os.Stderr, "subscription: %s: the copy in XRAY_SUBSCRIPTION_CACHE is not used: %v\n", name, cacheErr)
+			}
+			if body = cached; body != nil {
 				subStale[name] = true
 				fmt.Fprintf(os.Stderr, "subscription: %s: starting on the copy in XRAY_SUBSCRIPTION_CACHE\n", name)
 			}
@@ -187,19 +202,28 @@ func unheard(host string) bool {
 // get tries the URLs in turn, from the first, the preferred one, on every
 // fetch, and returns the outbounds of the first to serve them. Each URL that
 // fails is told by its line when there are several.
-func get(name string, us []subURL, proxy *url.URL) ([]byte, error) {
+// With a pin, a config issued before the one name runs on is refused, as a
+// URL that failed is: an older body a relay keeps serving is not taken back.
+func get(name string, us []subURL, proxy *url.URL) ([]byte, int64, error) {
+	try := func(at, u string) ([]byte, int64, error) {
+		b, issued, err := getURL(at, u, proxy)
+		if err == nil && len(subPins) > 0 && issued < subIssued[name] {
+			return nil, 0, fmt.Errorf("serves a config issued at %d, before the one it runs on (%d)", issued, subIssued[name])
+		}
+		return b, issued, err
+	}
 	if len(us) == 1 {
-		return getURL(name, us[0].url, proxy)
+		return try(name, us[0].url)
 	}
 	for _, u := range us {
 		at := fmt.Sprintf("%s: line %d", name, u.line)
-		b, err := getURL(at, u.url, proxy)
+		b, issued, err := try(at, u.url)
 		if err == nil {
-			return b, nil
+			return b, issued, nil
 		}
 		fmt.Fprintf(os.Stderr, "subscription: %s: %v\n", at, err)
 	}
-	return nil, fmt.Errorf("none of its %d URLs served a config", len(us))
+	return nil, 0, fmt.Errorf("none of its %d URLs served a config", len(us))
 }
 
 // refusal is a body fetched and refused for what it holds. Fetched again
@@ -208,11 +232,11 @@ type refusal struct{ error }
 
 // getURL fetches through proxy first when it is set, and directly when that
 // got no body Xray could be given.
-func getURL(name, u string, proxy *url.URL) ([]byte, error) {
+func getURL(name, u string, proxy *url.URL) ([]byte, int64, error) {
 	if proxy != nil {
-		b, err := fetch(u, proxy)
+		b, issued, err := fetch(u, proxy)
 		if _, refused := err.(refusal); err == nil || refused {
-			return b, err
+			return b, issued, err
 		}
 		fmt.Fprintf(os.Stderr, "subscription: %s: through XRAY_SUBSCRIPTION_PROXY: %v\n", name, err)
 	}
@@ -226,7 +250,7 @@ func getURL(name, u string, proxy *url.URL) ([]byte, error) {
 // holds. What else a server or proxy can put in an error, a reason phrase or
 // a malformed response quoted back, is left out or scrubbed of the URL's
 // path, the credential.
-func fetch(u string, proxy *url.URL) (_ []byte, err error) {
+func fetch(u string, proxy *url.URL) (_ []byte, issued int64, err error) {
 	tr := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}
 	if proxy != nil {
 		tr.Proxy = http.ProxyURL(proxy)
@@ -236,7 +260,7 @@ func fetch(u string, proxy *url.URL) (_ []byte, err error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, errors.New("does not hold a URL Go can request")
+		return nil, 0, errors.New("does not hold a URL Go can request")
 	}
 	req.Header.Set("Accept", "application/json")
 	// Each part of the path and query, as sent and decoded, whichever of them
@@ -262,25 +286,28 @@ func fetch(u string, proxy *url.URL) (_ []byte, err error) {
 	}()
 	resp, err := tr.RoundTrip(req)
 	if err != nil {
-		return nil, fmt.Errorf("could not be fetched (%v)", err)
+		return nil, 0, fmt.Errorf("could not be fetched (%v)", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return nil, 0, fmt.Errorf("answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, subMax+1))
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("could not be read (%v)", err)
+		return nil, 0, fmt.Errorf("could not be read (%v)", err)
 	case len(b) == 0:
-		return nil, errors.New("serves nothing")
+		return nil, 0, errors.New("serves nothing")
 	case len(b) > subMax:
-		return nil, refusal{fmt.Errorf("serves more than %d bytes", subMax)}
+		return nil, 0, refusal{fmt.Errorf("serves more than %d bytes", subMax)}
+	}
+	if b, issued, err = unwrap(u, b); err != nil {
+		return nil, 0, refusal{err}
 	}
 	if b, err = outbounds(b); err != nil {
-		return nil, refusal{err}
+		return nil, 0, refusal{err}
 	}
-	return b, nil
+	return b, issued, nil
 }
 
 // The protocols a subscription's outbounds may use: what dotdash serves,
@@ -349,21 +376,33 @@ func cacheFile(name string) string {
 	return filepath.Join(dir, filepath.Base(name)+".json")
 }
 
-func readCache(name string) []byte {
+// readCache is the cache's copy of name's outbounds, and when the config they
+// came in was issued: an object {"issued": <unix seconds>, "outbounds": [...]}
+// for a signed one, the bare array otherwise, so 0. With a pin, an unsigned
+// copy is not used: it was never checked. No cache, or none for name, is
+// nil and no error.
+func readCache(name string) ([]byte, int64, error) {
 	p := cacheFile(name)
 	if p == "" {
-		return nil
+		return nil, 0, nil
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return nil
+		return nil, 0, nil
 	}
-	b, err = outbounds(append(append([]byte(`{"outbounds":`), b...), '}'))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "subscription: %s: the copy in XRAY_SUBSCRIPTION_CACHE is not used: %v\n", name, err)
-		return nil
+	var signed struct {
+		Issued    int64           `json:"issued"`
+		Outbounds json.RawMessage `json:"outbounds"`
 	}
-	return b
+	if json.Unmarshal(b, &signed) == nil && signed.Issued > 0 {
+		b = signed.Outbounds
+	} else if len(subPins) > 0 {
+		return nil, 0, errors.New("it was not signed, and XRAY_SUBSCRIPTION_PIN is set")
+	}
+	if b, err = outbounds(append(append([]byte(`{"outbounds":`), b...), '}')); err != nil {
+		return nil, 0, err
+	}
+	return b, signed.Issued, nil
 }
 
 // writeCaches keeps every subscription that holds outbounds. A failure is
@@ -374,31 +413,38 @@ func writeCaches() {
 		if p == "" || b == nil {
 			continue
 		}
-		err := func() error {
-			f, err := os.CreateTemp(filepath.Dir(p), ".subscription-*")
-			if err != nil {
-				return err
-			}
-			defer os.Remove(f.Name())
-			if _, err := f.Write(b); err != nil {
-				f.Close()
-				return err
-			}
-			if err := f.Close(); err != nil {
-				return err
-			}
-			return os.Rename(f.Name(), p)
-		}()
-		if err != nil {
+		if issued := subIssued[name]; issued > 0 {
+			b = fmt.Appendf(nil, `{"issued": %d, "outbounds": %s}`, issued, b)
+		}
+		if err := replaceFile(p, b); err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: XRAY_SUBSCRIPTION_CACHE could not be written (%v)\n", name, envconf.Cause(err))
 		}
 	}
+}
+
+// replaceFile writes p whole or not at all: a temporary file beside it,
+// renamed over it.
+func replaceFile(p string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(p), ".subscription-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), p)
 }
 
 // The loop's settings, checked before anything is fetched.
 type subSettings struct {
 	interval time.Duration
 	proxy    *url.URL // nil: fetched directly
+	pins     [][]byte
 }
 
 func subscriptionSettings() (subSettings, error) {
@@ -419,6 +465,11 @@ func subscriptionSettings() (subSettings, error) {
 		}
 		s.proxy = u
 	}
+	pins, err := parsePins(img.Get("XRAY_SUBSCRIPTION_PIN"))
+	if err != nil {
+		return s, err
+	}
+	s.pins = pins
 	if c := img.Get("XRAY_SUBSCRIPTION_CACHE"); c != "" &&
 		(envconf.Overlap(c, img.Get("XRAY_SOURCE_DIR")) || envconf.Overlap(c, img.Get("XRAY_RUNTIME_DIR"))) {
 		return s, fmt.Errorf("XRAY_SUBSCRIPTION_CACHE (%s) overlaps XRAY_SOURCE_DIR or XRAY_RUNTIME_DIR, whose files it would replace: point it at a directory of its own", c)
@@ -430,7 +481,8 @@ func subscriptionSettings() (subSettings, error) {
 // while a subscription holds nothing or only its cache, or a pinned geodata
 // file is still to be fetched), fetches each subscription again, and each
 // such file: through XRAY_SUBSCRIPTION_PROXY first when set, directly when
-// that fails. When one changed, the whole source is resolved again and tested
+// that gets no body; a subscription refused for what it holds is not fetched
+// again directly. When one changed, the whole source is resolved again and tested
 // in a directory beside the running config; Xray restarts on it only if it
 // passes, and the cache is written only then. A signal goes on to Xray, a
 // refresh under way or not, and Xray's exit ends the container with its
@@ -598,23 +650,37 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 	}
 	old := maps.Clone(subs)
 	changed := false
+	// When each config fetched was issued, taken once Xray runs on it.
+	taken := map[string]int64{}
+	take := func() (later bool) {
+		for name, issued := range taken {
+			later = takeIssued(name, issued) || later
+		}
+		return later
+	}
 	for _, name := range names {
 		us, err := subscriptionURLs(name)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s %v\n", name, err)
 			continue
 		}
-		b, err := get(name, us, s.proxy)
+		b, issued, err := get(name, us, s.proxy)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "subscription: %s: %v; Xray keeps what it has\n", name, err)
 			continue
 		}
+		taken[name] = issued
 		delete(subStale, name)
 		if !bytes.Equal(b, subs[name]) {
 			subs[name], changed = b, true
 		}
 	}
 	if !changed {
+		// A config issued later, with the same outbounds: the cache keeps
+		// the later time.
+		if take() {
+			writeCaches()
+		}
 		return false, true
 	}
 	ok, intact, err := reload(src, run, extra)
@@ -623,6 +689,7 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 		subs = old
 		return false, intact
 	}
+	take()
 	writeCaches()
 	for _, c := range running {
 		for _, r := range c.Refs {
