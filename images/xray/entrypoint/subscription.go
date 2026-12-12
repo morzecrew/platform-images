@@ -272,6 +272,8 @@ func fetch(u string, proxy *url.URL) (_ []byte, err error) {
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("could not be read (%v)", err)
+	case len(b) == 0:
+		return nil, errors.New("serves nothing")
 	case len(b) > subMax:
 		return nil, refusal{fmt.Errorf("serves more than %d bytes", subMax)}
 	}

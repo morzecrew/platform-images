@@ -74,6 +74,7 @@ func TestFetchRefusesWithoutTheURL(t *testing.T) {
 	}{
 		{404, "nope", "answered 404 Not Found"},
 		{200, "dmxlc3M6Ly8=", "serves no Xray config"},
+		{200, "", "serves nothing"},
 		{200, `{"outbounds": []}`, "no outbounds"},
 		{200, `{"outbounds": [{"tag": "x"}]}`, "outbound 1 has no protocol"},
 		// Only what dotdash serves: a body that could route traffic elsewhere
@@ -161,6 +162,11 @@ func TestARefusedBodyIsNotFetchedDirectly(t *testing.T) {
 	proxy.Close()
 	if _, err := getURL("f", u, p); err == nil || *direct != 1 {
 		t.Fatalf("a proxy that is down: %v, %d direct fetch(es)", err, *direct)
+	}
+	empty, _, _ := subServer(t, 200, "")
+	p, _ = url.Parse(empty.URL)
+	if _, err := getURL("f", u, p); err == nil || *direct != 2 {
+		t.Fatalf("an empty body through the proxy: %v, %d direct fetch(es)", err, *direct)
 	}
 }
 
