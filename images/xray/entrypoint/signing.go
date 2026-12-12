@@ -148,8 +148,8 @@ func signCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	issued, err := strconv.ParseInt(args[2], 10, 64)
-	if err != nil || issued < 0 {
-		fmt.Fprintln(stderr, usage+"\nissued is not a number of seconds since 1970.")
+	if err != nil || issued < 1 {
+		fmt.Fprintln(stderr, usage+"\nissued is not a positive number of seconds since 1970.")
 		return 2
 	}
 	key, err := signingKey(args[0])
@@ -240,7 +240,7 @@ func unwrap(u string, b []byte) ([]byte, int64, error) {
 // issued and its body verify under it.
 func verified(token string, e envelope) bool {
 	key, err := base64.StdEncoding.DecodeString(e.Key)
-	if err != nil || len(key) != keySize || token == "" || len(e.Body) == 0 {
+	if err != nil || len(key) != keySize || token == "" || len(e.Body) == 0 || e.Issued < 1 {
 		return false
 	}
 	h := sha256.Sum256(key)

@@ -92,8 +92,12 @@ func subscription(name string) (envconf.Resolution, error) {
 	if !seen {
 		// The cache's copy, and when it was issued: no config issued
 		// earlier is taken now.
+		// Unpinned, there is no floor, so no unchecked config is written with
+		// a signed one's time.
 		cached, floor, cacheErr := readCache(name)
-		subIssued[name] = floor
+		if len(subPins) > 0 {
+			subIssued[name] = floor
+		}
 		var issued int64
 		if subProxy != nil && ownInbound(subProxy) && unheard(subProxy.Host) {
 			subWait = true

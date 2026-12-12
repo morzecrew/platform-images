@@ -99,6 +99,7 @@ func TestSignedSubscriptions(t *testing.T) {
 		{"another device's", other, env, "signature is not from a key"},
 		{"no token in the URL", "https://sub.example.net/sub", env, "signature is not from a key"},
 		{"version 2", u, v2, "version 2, which this image does not read"},
+		{"issued zero", u, strings.Replace(env, `"issued": 1700000000`, `"issued": 0`, 1), "signature is not from a key"},
 	} {
 		if _, _, err := unwrap(c.u, []byte(c.served)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("pinned, %s: %v, want %q", c.name, err, c.want)
@@ -184,6 +185,7 @@ func TestSubscriptionSignRefusals(t *testing.T) {
 		{"a key in place of its path", []string{sigSeed, sigToken, "1"}, "{}", "not shown in case it is the key itself"},
 		{"a token that is not one", []string{good, "xyz", "1"}, "{}", "not 32 lowercase hex"},
 		{"issued not a number", []string{good, sigToken, "soon"}, "{}", "seconds since 1970"},
+		{"issued zero", []string{good, sigToken, "0"}, "{}", "positive number of seconds"},
 		{"a key that is not one", []string{short, sigToken, "1"}, "{}", "does not hold a signing key"},
 		{"a body that is not JSON", []string{good, sigToken, "1"}, "{", "not JSON"},
 	} {
@@ -243,5 +245,33 @@ func TestSubscriptionSignFailsOnAWriteError(t *testing.T) {
 	if rc := signCmd([]string{key, sigToken, "1"}, strings.NewReader(sigBody), failingWriter{}, &errOut); rc == 0 ||
 		!strings.Contains(errOut.String(), "could not be written") {
 		t.Fatalf("%d %q", rc, errOut.String())
+	}
+}
+
+// Pinned, then unpinned, then pinned again: the unpinned run takes an
+// unchecked config and caches it as the bare array, never with the signed
+// one's time, so the pinned run after it does not start on it.
+func TestAnUncheckedConfigIsNeverCachedAsSigned(t *testing.T) {
+	t.Setenv("XRAY_SUBSCRIPTION_CACHE", t.TempDir())
+	t.Cleanup(func() { subIssued, subs, subPins = map[string]int64{}, map[string][]byte{}, nil })
+	_, u, _ := subServer(t, 200, sigBody)
+	f := urlFile(t, u)
+	write(t, cacheFile(f), `{"issued": 1700000000, "outbounds": [{"protocol": "vless", "tag": "dotdash-signed"}]}`, 0o600)
+
+	subIssued, subs, subPins = map[string]int64{}, map[string][]byte{}, nil
+	if _, err := subscription(f); err != nil {
+		t.Fatal(err)
+	}
+	writeCaches()
+	if b, _ := os.ReadFile(cacheFile(f)); strings.Contains(string(b), "issued") || !strings.Contains(string(b), "dotdash-1-reality") {
+		t.Fatalf("unpinned, the cache: %s", b)
+	}
+
+	pinned(t, pinOf(bytes.Repeat([]byte{1}, keySize)))
+	subIssued, subs = map[string]int64{}, map[string][]byte{}
+	write(t, f, "http://127.0.0.1:9/"+sigToken, 0o600)
+	res, err := subscription(f)
+	if outs, ok := res.Value.([]any); err != nil || !ok || len(outs) != 0 {
+		t.Fatalf("pinned again, offline: %v, %v", res.Value, err)
 	}
 }
