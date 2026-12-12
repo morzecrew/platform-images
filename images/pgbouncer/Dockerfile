@@ -7,12 +7,12 @@
 # `1.26.0` from this value for the image's tag and label. The default keeps a
 # bare `docker build images/pgbouncer` working, and
 # .github/scripts/arg-defaults.sh fails the build if it drifts from the bake
-# (S-0002/D-1).
+# (Spec 0002 row 1).
 # renovate: datasource=docker depName=edoburu/pgbouncer versioning=docker
 ARG PGBOUNCER_IMAGE_TAG=v1.26.1-p0
 
 # Alpine, so the shared POSIX-sh helper runs unmodified with no added bash
-# (S-0001/D-17).
+# (Spec 0001 row 17).
 #
 # The base image ships /etc/pgbouncer owned by the `postgres` user it runs as,
 # with an empty userlist.txt and an example config -- which is what this image
@@ -22,7 +22,7 @@ FROM edoburu/pgbouncer:${PGBOUNCER_IMAGE_TAG}
 # From the `shared` named context declared in docker-bake.hcl, not a copy in
 # this directory: a target that does not declare the context cannot reference
 # it, so the failure is a build error rather than a stale duplicate drifting
-# out of sync (S-0001/D-17).
+# out of sync (Spec 0001 row 17).
 COPY --from=shared --chmod=0644 rootfs/lib/envconf.sh /usr/local/lib/envconf.sh
 
 # --chmod rather than a RUN: the base image's USER is `postgres`, so a RUN step
@@ -34,7 +34,7 @@ COPY --chmod=0755 rootfs/entrypoint.sh /usr/local/bin/pgbouncer-entrypoint
 
 # The /bin/setpriv this base image carries is busybox's, and busybox's setpriv
 # has no --reuid, --regid or --clear-groups: the entrypoint's drop-to-postgres
-# command fails on it with "unrecognized option: reuid" (S-0003/D-1). Alpine
+# command fails on it with "unrecognized option: reuid" (Spec 0003 row 1). Alpine
 # ships util-linux's as a package of its own name, which has all three. `apk`
 # needs root, which the base image's USER is not, so the switch is made here
 # and stands for the rest of the file -- including the USER at the end, whose
@@ -62,6 +62,6 @@ CMD []
 # `setpriv --reuid=70 --regid=70 --clear-groups`. PgBouncer itself never runs
 # as root. A container started with `user:` is that uid from the first
 # instruction, root's duties are skipped, and the password file has to be
-# readable by it (S-0003/D-1, README.md).
+# readable by it (Spec 0003 row 1, README.md).
 # hadolint ignore=DL3002
 USER root

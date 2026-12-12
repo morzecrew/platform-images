@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test for the rustfs image. See S-0001/D-11.
+# Smoke test for the rustfs image. See Spec 0001 row 11.
 #
 # Half of these assert that the container *refuses to start*. That is the point
 # of the image: upstream warns about a missing or default credential and starts

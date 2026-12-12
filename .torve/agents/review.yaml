@@ -1,6 +1,0 @@
-# yaml-language-server: $schema=../schemas/agent.json
-role: review
-
-equipment:
-- kind: skill
-  source: torve:working-rules

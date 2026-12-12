@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The multi-build battery (S-0001/D-11): what build-js-app actually does.
+# The multi-build battery (Spec 0001 row 11): what build-js-app actually does.
 #
 # This cannot live in smoke.sh, which receives one built image reference and is
 # meant to be cheap. Every assertion here needs a fixture project and a real
 # build, several need a build that must *fail*, and one needs a second image to
 # serve the result. Same split as images/postgres/test-extensions.sh.
 #
-# Rootless Podman throughout, like every other test in this repo (S-0001/D-11).
+# Rootless Podman throughout, like every other test in this repo (Spec 0001 row 11).
 # An earlier revision used `docker buildx` on the belief that
 # `--mount=type=cache` was BuildKit-only; Podman supports it, and the buildx
 # route was actively wrong here -- CI's buildx builder uses the docker-container
@@ -148,13 +148,13 @@ for conv in out build; do
 done
 
 echo
-echo "=== 6. no lockfile is refused (S-0001/D-21) ==="
+echo "=== 6. no lockfile is refused (Spec 0001 row 21) ==="
 d=$(fixture nolock '"mkdir -p dist && echo ok > dist/index.html"')
 rm -f "${d}/package-lock.json"
 expect_build_fails "missing lockfile refused" "${d}" "requires a lockfile"
 
 echo
-echo "=== 7. a lockfile disagreeing with package.json fails (S-0001/D-21) ==="
+echo "=== 7. a lockfile disagreeing with package.json fails (Spec 0001 row 21) ==="
 # The defect two projects ship today: `npm install` would resolve a fresh tree
 # and carry on. `npm ci` must refuse instead of silently installing something
 # the lockfile never described.
@@ -212,7 +212,7 @@ fi
 
 echo
 echo "=== 9. a stale output directory in the context is refused ==="
-# The subtler half of S-0001/D-21: a project that commits its output directory,
+# The subtler half of Spec 0001 row 21: a project that commits its output directory,
 # or copies one in with `COPY . .`, hands build-js-app a complete-looking bundle
 # the build never touched. Every other check here passes on last release's
 # assets. Reported by review on PR #37 and reproduced before fixing.

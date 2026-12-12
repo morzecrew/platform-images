@@ -1,0 +1,40 @@
+# telltale: the graded decision rows of spec 0004. Written only by the telltale command
+# (telltale row add|grade|amend|decline, from the Claude Code plugin github.com/morzecrew/telltale);
+# never edit this file by hand. LOCKED: code that contradicts the row halts the builder, who
+# asks the owner. ASSUMED: depart if building proves it wrong, and log it. OPEN: decide, and log it.
+spec: 4
+decisions:
+- id: 1
+  grade: ASSUMED
+  text: |-
+    With `REMOVE_TESTS=1`, `build-uv-app` removes directories named `tests` and nothing else. A directory named `test` is kept. `images/uv-builder/README.md` says so, and says why `test` is kept.
+
+    Consequence: a package that imports its own `test` module, such as SQLMesh, starts after the build with the defaults.
+  paths:
+  - images/uv-builder/rootfs/build.sh
+  - images/uv-builder/README.md
+- id: 2
+  grade: ASSUMED
+  text: |-
+    `images/uv-builder/smoke.sh`'s default build covers a project whose package imports a `test` subpackage at import time and also ships a `tests` directory. After the build it asserts that the package imports, that its `test` directory remains and that its `tests` directory is gone.
+
+    Consequence: a build that prunes a runtime `test` module, or stops pruning `tests`, fails the image's smoke test.
+  paths:
+  - images/uv-builder/smoke.sh
+- id: 3
+  grade: ASSUMED
+  text: |-
+    `images/python-distroless`'s deps stage installs `libsqlite3-0`, and the runtime copies `libsqlite3.so.0` from it into `/usr/lib` with the same multiarch glob as the other copied libraries. `images/python-distroless/README.md` lists it among the bundled libraries, and names a source-built `psycopg2`'s missing `libpq.so.5` as a known gap.
+
+    Consequence: `import sqlite3` works, so pandas' SQL readers work, at about 1.5 MB more per image.
+  paths:
+  - images/python-distroless/Dockerfile
+  - images/python-distroless/README.md
+- id: 4
+  grade: ASSUMED
+  text: |-
+    `images/python-distroless/smoke.sh` imports `sqlite3`, runs `select sqlite_version()` and writes and reads back a row in an in-memory database. On failure it prints a line naming `sqlite3`.
+
+    Consequence: an image whose `_sqlite3` cannot load its library fails the smoke test.
+  paths:
+  - images/python-distroless/smoke.sh

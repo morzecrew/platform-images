@@ -9,7 +9,7 @@ name: Follow upstream digest
 # The push is made with a token minted for the follow-digest GitHub App, which
 # holds only Contents: read & write on this repository: a push made with
 # GITHUB_TOKEN starts no pull_request run, and main's ruleset counts the
-# required "Bake Images (build only)" check only from one. See S-0001/D-23.
+# required "Bake Images (build only)" check only from one. See Spec 0001 row 23.
 
 on:
   pull_request:

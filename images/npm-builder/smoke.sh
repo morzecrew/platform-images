@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Smoke test for a build-stage image. See S-0001/D-11.
+# Smoke test for a build-stage image. See Spec 0001 row 11.
 #
 # A build-stage image is smoked for its toolchain and helpers, not for --help
-# (S-0001/D-11). build-js-app has no such flag -- it is a straight-line build
+# (Spec 0001 row 11). build-js-app has no such flag -- it is a straight-line build
 # script that would attempt a real install against a project that is not there.
 # So this asserts what a build stage can be wrong about on its own: the
 # toolchain runs, the helper is present and executable, it is valid shell, and
@@ -65,7 +65,7 @@ echo "build-js-app: present and executable"
 echo "build-js-app: parses"
 
 # The npm store path is the half of the cache contract this image can keep
-# (S-0001/D-21). A consumer mounts a cache over it; if the path moves, every
+# (Spec 0001 row 21). A consumer mounts a cache over it; if the path moves, every
 # consumer's mount silently stops matching and the cache goes cold without any
 # error -- the exact failure mode a smoke test should catch.
 got="$("${ENGINE}" run --rm "${IMAGE}" npm config get cache | tr -d '\r')"

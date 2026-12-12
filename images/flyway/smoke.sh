@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test for a CLI image: does the tool run and are the bundled drivers
-# actually loadable? See S-0001/D-11.
+# actually loadable? See Spec 0001 row 11.
 set -euo pipefail
 IMAGE="${1:?usage: smoke.sh <image-ref>}"
 ENGINE="${ENGINE:-podman}"

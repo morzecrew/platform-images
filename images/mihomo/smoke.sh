@@ -334,7 +334,7 @@ echo "ok: no subscription URL in any log, summary or refusal"
 
 # --- 7. hybrid key exchange ---------------------------------------------------
 
-# S-0006/D-10: mihomo's TLS is metacubex/tls, a fork of crypto/tls that offers
+# Spec 0006 row 10: mihomo's TLS is metacubex/tls, a fork of crypto/tls that offers
 # the hybrid groups and reads no GODEBUG. A subscription fetch against an
 # OpenSSL 3.5 s_server -trace must carry an X25519MLKEM768 key share in its
 # first ClientHello, with GODEBUG asking Go's own TLS for none. Only the first:

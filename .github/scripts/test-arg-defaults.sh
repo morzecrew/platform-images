@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks arg-defaults.sh itself against a fixture: a bake file and a Dockerfile
 # built in a temporary directory, one pair whose values agree and one that
-# drifts. See S-0002/D-1.
+# drifts. See Spec 0002 row 1.
 #
 # Invoked as: test-arg-defaults.sh
 set -euo pipefail

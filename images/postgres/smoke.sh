@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test: does this image actually run? See S-0001/D-11.
+# Smoke test: does this image actually run? See Spec 0001 row 11.
 # Invoked as: smoke.sh <image-ref>. Runs under rootless Podman in CI.
 set -euo pipefail
 IMAGE="${1:?usage: smoke.sh <image-ref>}"
@@ -17,11 +17,11 @@ cleanup() {
 trap cleanup EXIT
 
 # Expectations are derived from the image, not hard-coded: PG_EXTENSIONS is a
-# build input, and S-0001/D-19 admits three variants. A test that
+# build input, and Spec 0001 row 19 admits three variants. A test that
 # asserts the default set would reject a healthy variant while proving nothing
 # extra about the default.
 #
-# The label is the build's own record of what was selected (S-0001/D-19), and
+# The label is the build's own record of what was selected (Spec 0001 row 19), and
 # the build refuses a non-canonical spelling, so reading it in order yields
 # manifest order. That is what makes deriving the preload list from it valid.
 selected=$("${ENGINE}" image inspect \
@@ -60,7 +60,7 @@ for name in ${selected}; do
 done
 
 # pg_stat_statements ships with the server and is preloaded unconditionally, so
-# it is outside the label (S-0001/D-19) and appended here rather than derived.
+# it is outside the label (Spec 0001 row 19) and appended here rather than derived.
 expected_preloads+=("pg_stat_statements")
 expected_available+=("pg_stat_statements")
 expected_csv=$(IFS=,; echo "${expected_preloads[*]}")
@@ -92,7 +92,7 @@ done
 # The other direction, and it is not symmetry for its own sake: checking only
 # that the label's extensions are present passes an image that installed more
 # than it admits to, and the label is what consumers read to know what is in
-# here (S-0001/D-19). The manifest is the closed set of optional extensions --
+# here (Spec 0001 row 19). The manifest is the closed set of optional extensions --
 # anything in it that was not selected must be absent -- which catches both an
 # under-claiming label and a build that installed something nobody asked for.
 # Contrib modules shipped by the server are not manifest rows, so they are out
@@ -160,7 +160,7 @@ expect_not_in() {
 logs="$(logs_of)"
 expect_in "summary is printed" "${logs}" "[envconf] postgres: effective non-default settings"
 expect_in "summary states the precedence" "${logs}" "precedence: baked < mounted < env"
-# S-0001/D-15 requires per-setting attribution from this image, and the
+# Spec 0001 row 15 requires per-setting attribution from this image, and the
 # baked file is the layer it would be easiest to summarise as one line.
 expect_in "baked file is attributed per setting" "${logs}" "source=baked        shared_buffers"
 expect_in "baked file is named" "${logs}" "(/etc/postgresql.conf)"
@@ -237,7 +237,7 @@ refuse "a denylisted key the operator's allowlist permits" \
 	-e PG_CONF__data_directory=/tmp/elsewhere
 expect_in "denylist outranks the allowlist" "$(cat "${REFUSE_OUT}")" "PG_CONF__data_directory"
 
-# S-0001/D-13: a missing allowlist is a build defect, not a runtime condition.
+# Spec 0001 row 13: a missing allowlist is a build defect, not a runtime condition.
 refuse "a missing allowlist file" -e PG_CONF_ALLOWLIST_PATH=/nonexistent.conf
 expect_in "missing allowlist names the path" "$(cat "${REFUSE_OUT}")" "/nonexistent.conf"
 
@@ -249,7 +249,7 @@ expect_in "denylist holds in ignore mode" "$(cat "${REFUSE_OUT}")" "PG_CONF__inc
 refuse "a key outside the allowlist" -e PG_CONF__nonexistent_thing=1
 expect_in "allowlist refusal names the variable" "$(cat "${REFUSE_OUT}")" "PG_CONF__nonexistent_thing"
 
-# S-0001/D-14: no config format in scope can represent an embedded newline, so
+# Spec 0001 row 14: no config format in scope can represent an embedded newline, so
 # it is refused rather than written and left to the server's parser.
 refuse "a value containing a newline" -e "PG_CONF__log_line_prefix=a
 b"
@@ -261,7 +261,7 @@ refuse "both spellings of the strict control" \
 	-e PG_CONF_STRICT_MODE=fail -e PG_CONF_STRICT=ignore
 expect_in "control collision names both" "$(cat "${REFUSE_OUT}")" "PG_CONF_STRICT_MODE=fail and PG_CONF_STRICT=ignore"
 
-# S-0001/D-16: an unreadable secret file aborts rather than falling back. This
+# Spec 0001 row 16: an unreadable secret file aborts rather than falling back. This
 # name is upstream's, so upstream's file_env enforces it -- asserted here
 # because the contract requires the behaviour, not a particular implementation.
 set +e
@@ -286,7 +286,7 @@ for _ in $(seq 1 60); do
 done
 logs="$(logs_of)"
 expect_in "ignore mode warns by name" "${logs}" "PG_CONF__nonexistent_thing"
-# S-0001/D-15: the summary is diagnostic output about configuration and
+# Spec 0001 row 15: the summary is diagnostic output about configuration and
 # belongs on stderr, so stdout stays clean for anyone shipping structured logs.
 # Asserted by taking stdout alone -- every other assertion here reads the streams
 # merged and so cannot tell the two apart.
@@ -300,7 +300,7 @@ echo "ok: an allowed key still applies while an unknown one is skipped"
 # --- value safety and redaction ---------------------------------------------
 
 # A tab is the case that made the wire format NUL-delimited rather than
-# `key<TAB>value` (S-0001/D-14). It has to survive into the rendered file and
+# `key<TAB>value` (Spec 0001 row 14). It has to survive into the rendered file and
 # into the running server, not merely be accepted.
 "${ENGINE}" run -d --name "${CTR}" -e POSTGRES_PASSWORD=smoke \
 	-v "${ALT_ALLOWLIST}:/tmp/al.conf:ro,Z" -e PG_CONF_ALLOWLIST_PATH=/tmp/al.conf \
@@ -328,7 +328,7 @@ expect_in "a non-secret key is not redacted" "${logs}" "source=baked        work
 echo "ok: redaction applies per allowlist marker, not per row"
 "${ENGINE}" rm -f "${CTR}" >/dev/null
 
-# --- S-0001/D-13: a guessed curated name is not silence ---------------------
+# --- Spec 0001 row 13: a guessed curated name is not silence ---------------------
 
 # This image has no curated channel, so PG_SHARED_BUFFERS is a plausible guess
 # that configures nothing. Warning is the whole point.
@@ -451,7 +451,7 @@ expect_not_in "the beaten env value is not reported as effective" "${logs}" "sou
 echo "ok: ALTER SYSTEM is reported as the layer that won"
 "${ENGINE}" rm -f "${CTR}" >/dev/null
 
-# --- S-0006/D-3: TLS negotiates the hybrid groups the baked ssl_groups names --
+# --- Spec 0006 row 3: TLS negotiates the hybrid groups the baked ssl_groups names --
 
 # A configured value says nothing about what a handshake selects, so the
 # handshake is the evidence. The certificate is throwaway, made with the image's

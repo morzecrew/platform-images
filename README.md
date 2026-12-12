@@ -108,7 +108,7 @@ proof — anyone with push access to this repository could produce them.
 
 Each published index also carries a **signed** SLSA provenance statement: a
 GitHub artifact attestation, signed through Sigstore for `publish.yaml` on
-`main` ([S-0005](.torve/specs/S-0005/document.yaml)).
+`main` ([Spec 0005](.telltale/specs/0005-each-promoted-index-carries-signed-build-provenance/design.md)).
 A digest pushed any other way has none. Check the digest you are about to pin:
 
 ```bash
@@ -129,7 +129,7 @@ one.
 ### Post-quantum key exchange
 
 Each TLS leg of each image is described in four words
-([S-0006](.torve/specs/S-0006/document.yaml)):
+([Spec 0006](.telltale/specs/0006-the-images-offer-hybrid-ml-kem-tls-and-ci-checks-it/design.md)):
 
 - **supported**: the linked TLS library implements the hybrid group;
 - **offered**: the image's default sends or accepts it;
@@ -138,7 +138,7 @@ Each TLS leg of each image is described in four words
 
 A leg nobody has tested is **unknown**, never inferred from a library
 version. A proxy leg with nothing to make hybrid takes one of two more words
-([S-0008](.torve/specs/S-0008/document.yaml)):
+([Spec 0008](.telltale/specs/0008-proxy-key-exchanges-are-stated-and-three-are-tested/design.md)):
 
 - **no key exchange (pre-shared key)**: session keys come from a secret both
   ends already hold, so there is no forward secrecy either;
@@ -157,18 +157,18 @@ authenticates only a client that shares X25519MLKEM768.
 | caddy | HTTPS | offers X25519MLKEM768, and refuses the other two hybrids | negotiated in its smoke test |
 | acme-dns | HTTPS API and ACME client | offers all three hybrid groups | its build info; the build fails without them |
 | mihomo | fetches, the REST API and its TLS, Hysteria2 and TUIC clients, all through its fork `metacubex/tls` | offers all three hybrid groups whatever `GODEBUG` says, and cannot require them. A REALITY proxy offers X25519MLKEM768 only with `support-x25519mlkem768: true`, which xray 26.x's REALITY server needs | a subscription fetch's key share in its smoke test |
-| python-distroless, npm-builder, flyway | clients | offer X25519MLKEM768 | measured for S-0006, not tested in CI |
-| valkey | TLS, which its environment contract does not expose | offers X25519MLKEM768 | measured for S-0006, not tested in CI |
+| python-distroless, npm-builder, flyway | clients | offer X25519MLKEM768 | measured for Spec 0006, not tested in CI |
+| valkey | TLS, which its environment contract does not expose | offers X25519MLKEM768 | measured for Spec 0006, not tested in CI |
 | xray | VLESS Encryption | off unless configured, and has no classical mode: every full handshake runs ML-KEM-768 with X25519. A 0-RTT resumption reuses its key until the ticket expires | its smoke test runs the seed pair end to end |
-| xray | TLS and QUIC inbounds | offer all three hybrid groups, and `curvePreferences` can require them | `xray tls ping` negotiates X25519MLKEM768 in its smoke test; QUIC measured for S-0008, not tested in CI |
-| xray | TLS clients | offer X25519MLKEM768 with no fingerprint and with `chrome`, `firefox` and `safari`, not with `ios`, `edge` or `android` | `chrome` in its smoke test; the others measured for S-0008 |
+| xray | TLS and QUIC inbounds | offer all three hybrid groups, and `curvePreferences` can require them | `xray tls ping` negotiates X25519MLKEM768 in its smoke test; QUIC measured for Spec 0008, not tested in CI |
+| xray | TLS clients | offer X25519MLKEM768 with no fingerprint and with `chrome`, `firefox` and `safari`, not with `ios`, `edge` or `android` | `chrome` in its smoke test; the others measured for Spec 0008 |
 | xray | REALITY | negotiates X25519MLKEM768 when its target does. Only a client that shares X25519MLKEM768 authenticates | negotiated against an OpenSSL 3.5 target in its smoke test |
 | xray | Shadowsocks 2022, VMess | no key exchange (pre-shared key) | its source |
 | xray | WireGuard | classical | its source |
 | openflux | its tunnel, `EncryptionKeyFile` | no key exchange (pre-shared key), and no encryption at all without a key | its source |
 | openflux | WebRTC carriers, DTLS 1.2 | classical | its source |
 | openflux | HTTPS carriers | offer all three hybrid groups | its build info; the services are third parties, so not tested |
-| openvpn | control channel, and the data channel's keys derived from it | offers X25519MLKEM768, and `tls-groups` can require it. A static-key config (`secret`), deprecated in 2.6, has no TLS: no key exchange (pre-shared key) | negotiated in its smoke test; the static key measured for S-0008, not tested in CI |
+| openvpn | control channel, and the data channel's keys derived from it | offers X25519MLKEM768, and `tls-groups` can require it. A static-key config (`secret`), deprecated in 2.6, has no TLS: no key exchange (pre-shared key) | negotiated in its smoke test; the static key measured for Spec 0008, not tested in CI |
 | caddy-acmedns, caddy-l4, proxy-warm, rustfs, uv-builder | their TLS listeners and transports | unknown | not tested |
 
 Every bake run uploads one report per target and runner, as the artifact
@@ -186,7 +186,7 @@ handshake negotiates.
 promotion: after the smoke test on linux, and on xray's darwin/arm64 files
 before the Mac runs them. There an exception past its review date warns
 instead of failing. Each promoted index then carries a second signed
-statement ([S-0007](.torve/specs/S-0007/document.yaml)): one report per
+statement ([Spec 0007](.telltale/specs/0007-each-promoted-index-carries-a-signed-tls-census/design.md)): one report per
 platform, xray's darwin/arm64 included, each tied to its platform manifest by
 the config digest. Check it, and read the Go defaults it records:
 

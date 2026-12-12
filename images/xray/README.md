@@ -1189,7 +1189,7 @@ it, exits 2 with a usage line, and the argument is not repeated.
 ## Key exchange
 
 What each protocol does for its session keys at Xray 26.11.9
-([S-0008](../../.torve/specs/S-0008/document.yaml)), in the root README's
+([Spec 0008](../../.telltale/specs/0008-proxy-key-exchanges-are-stated-and-three-are-tested/design.md)), in the root README's
 words. Key exchange is not authentication: a hybrid exchange under a classical
 certificate or key leaves the peer's identity classical.
 

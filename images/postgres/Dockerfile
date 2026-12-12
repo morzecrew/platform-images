@@ -11,15 +11,15 @@ ARG POSTGRES_IMAGE_TAG
 
 # Which extensions to install. Every name must appear in
 # rootfs/extensions.manifest; an unknown one fails the build rather than
-# quietly producing a smaller image. See S-0001/D-19.
+# quietly producing a smaller image. See Spec 0001 row 19.
 ARG PG_EXTENSIONS="cron pgroonga"
 
 # The extensions label is written here, from the same string that drives the
-# install, rather than in docker-bake.hcl beside the tags (S-0001/D-19 puts it
+# install, rather than in docker-bake.hcl beside the tags (Spec 0001 row 19 puts it
 # here). Two literals -- one for `args`, one for `labels` -- can
 # disagree, and `--set postgres.args.PG_EXTENSIONS=pgroonga` proved it: the image
 # installed pgroonga alone and went on claiming `cron pgroonga`, which
-# S-0001/D-19 forbids. From here it cannot disagree, because there is one
+# Spec 0001 row 19 forbids. From here it cannot disagree, because there is one
 # string; and build-extensions refuses a non-canonical spelling, so the one
 # string is the canonical spelling the label must carry.
 LABEL io.morze.postgres.extensions="${PG_EXTENSIONS}"
@@ -56,7 +56,7 @@ RUN chown postgres:postgres /etc/postgresql/allowlist.conf /etc/postgresql/denyl
     && chmod 0644 /etc/postgresql/allowlist.conf /etc/postgresql/denylist.conf
 
 # The shared env-config helper, from the `shared` named context wired up in
-# docker-bake.hcl (S-0001/D-17). A target that does not declare the
+# docker-bake.hcl (Spec 0001 row 17). A target that does not declare the
 # context cannot reference it, so a stale copy is not a failure mode here.
 COPY --from=shared rootfs/lib/envconf.sh /usr/local/lib/envconf.sh
 

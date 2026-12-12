@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Static crypto census of one exported image rootfs. See S-0006/D-5 and D-6,
-and S-0007/D-1 and D-2.
+"""Static crypto census of one exported image rootfs. See Spec 0006 row 5 and row 6,
+and Spec 0007 row 1 and row 2.
 
 Reads files and runs none of them. Writes one `morze.crypto-capability.v1`
 JSON document: each Go binary's TLS defaults as its build info records them,
@@ -9,7 +9,7 @@ libcrypto, the Rust TLS crates each names, and the JDK `release` file. From a
 64-bit Mach-O it reads Go build info alone. It states facts, never a verdict
 about quantum safety.
 
-Exits 1 when D-6's policy finds a violation: a Go binary whose default turns
+Exits 1 when Spec 0006 row 6's policy finds a violation: a Go binary whose default turns
 X25519MLKEM768 off and that no exception names, or an exception for this
 target past its review date.
 With --warn-expired, an exception past its review date is printed as WARN and
@@ -273,7 +273,7 @@ def census(root):
             info = go_buildinfo(data)
             if info is not None:
                 report["go"].append(go_facts(path, info))
-            if head == MACHO64:  # S-0007/D-2: Go build info alone
+            if head == MACHO64:  # Spec 0007 row 2: Go build info alone
                 continue
             banners = {"OpenSSL " + m.decode() for m in OPENSSL.findall(data)}
             banners |= {"LibreSSL " + m.decode() for m in LIBRESSL.findall(data)}
@@ -298,9 +298,9 @@ def load_exceptions(path):
 
 
 def policy(target, go, exceptions, today, warn_expired=False):
-    """S-0006/D-6. Only hybrid_kex_default is read: `unknown` is not `off`.
+    """Spec 0006 row 6. Only hybrid_kex_default is read: `unknown` is not `off`.
     An exception past its review date is a violation, or with warn_expired
-    (S-0007/D-1) an entry under `expired`; either way it still names its
+    (Spec 0007 row 1) an entry under `expired`; either way it still names its
     binary, so that binary is not a second violation."""
     mine = [e for e in exceptions if e["target"] == target]
     past = [{"path": e["path"], "reason": f"its exception's review date {e['review_by']} has passed"}
@@ -327,7 +327,7 @@ def main():
     parser.add_argument("--exceptions")
     parser.add_argument("--image-id")
     parser.add_argument("--warn-expired", action="store_true",
-                        help="an exception past its review date warns instead of failing (S-0007/D-1)")
+                        help="an exception past its review date warns instead of failing (Spec 0007 row 1)")
     args = parser.parse_args()
     if not os.path.isdir(args.rootfs):
         parser.error(f"{args.rootfs} is not a directory")
@@ -352,9 +352,9 @@ def main():
     for e in report["policy"]["exceptions_applied"]:
         print(f"excepted: {e['path']} until {e['review_by']}: {e['reason']}")
     for e in report["policy"]["expired"]:
-        print(f"WARN: S-0006/D-6: {args.target} {e['path']}: {e['reason']}")
+        print(f"WARN: Spec 0006 row 6: {args.target} {e['path']}: {e['reason']}")
     for v in report["policy"]["violations"]:
-        print(f"FAIL: S-0006/D-6: {args.target} {v['path']}: {v['reason']}")
+        print(f"FAIL: Spec 0006 row 6: {args.target} {v['path']}: {v['reason']}")
     return 1 if report["policy"]["violations"] else 0
 
 

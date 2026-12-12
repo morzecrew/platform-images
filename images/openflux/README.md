@@ -66,7 +66,7 @@ echo '{"name":"phone","negotiate":true,"secret":"<key>","transports":[{"type":"<
 
 ## Key exchange
 
-In the root README's words ([S-0008](../../.torve/specs/S-0008/document.yaml)):
+In the root README's words ([Spec 0008](../../.telltale/specs/0008-proxy-key-exchanges-are-stated-and-three-are-tested/design.md)):
 
 - **The tunnel** has no key exchange (pre-shared key). The secret in
   `EncryptionKeyFile` derives AES-256-GCM keys through scrypt, and upstream

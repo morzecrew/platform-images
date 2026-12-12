@@ -1,7 +1,7 @@
 #!/bin/sh
 # Settle this image's curated settings, refuse the credentials it does not
 # take, hand the passthrough environment to upstream's own names, print what
-# was decided, and exec upstream's entrypoint. See S-0002/D-5 and
+# was decided, and exec upstream's entrypoint. See Spec 0002 row 5 and
 # images/rustfs/README.md.
 #
 # Runs before upstream's /entrypoint.sh rather than instead of it: that script
@@ -18,7 +18,7 @@ ALLOWLIST="${RUSTFS_CONF_ALLOWLIST:-${CONF_DIR}/allowlist.conf}"
 DENYLIST="${CONF_DIR}/denylist.conf"
 
 # The upstream keys this image's curated variables write. Setting one of them
-# through the passthrough channel aborts, naming both (S-0001/D-14).
+# through the passthrough channel aborts, naming both (Spec 0001 row 14).
 CURATED="ADDRESS CONSOLE_ENABLE OBS_LOG_DIRECTORY"
 
 WORK=$(mktemp -d)
@@ -43,7 +43,7 @@ emit() {
 # These are upstream's own names -- upstream owns every RUSTFS_* spelling, and
 # the image only changes what three of them default to. A value equal to the
 # Dockerfile's ENV is indistinguishable from an operator's at runtime, which is
-# why the source is `env-or-default` rather than a guess (S-0001/D-15).
+# why the source is `env-or-default` rather than a guess (Spec 0001 row 15).
 settle() {
 	# settle <var-name> <image-default>
 	local name="$1" default="$2" value source origin
@@ -65,7 +65,7 @@ settle RUSTFS_CONSOLE_ENABLE "false"
 settle RUSTFS_OBS_LOG_DIRECTORY ""
 
 # ---------------------------------------------------------------------------
-# 2. credentials (S-0002/D-6)
+# 2. credentials (Spec 0002 row 6)
 # ---------------------------------------------------------------------------
 # RUSTFS_ACCESS_KEY and RUSTFS_SECRET_KEY are required, each through its value
 # or upstream's own `<NAME>_FILE`. Upstream itself only warns about a missing
@@ -131,9 +131,9 @@ done
 # ---------------------------------------------------------------------------
 # 3. the passthrough channel
 # ---------------------------------------------------------------------------
-# S-0001/D-13: a typo'd name is warned about, not ignored. Every
+# Spec 0001 row 13: a typo'd name is warned about, not ignored. Every
 # RUSTFS_* this image reads is listed here, plus the names its base image sets
-# -- upstream names are never intercepted (S-0001/D-12), and warning about
+# -- upstream names are never intercepted (Spec 0001 row 12), and warning about
 # variables nobody set is the noise the ignore list exists to prevent. Any
 # `<NAME>_FILE` is skipped by the helper.
 envconf_warn_unknown "${PREFIX}" "\
@@ -177,7 +177,7 @@ uid="$(id -u)"
 # values and hands the container to uid 10001, which upstream's script and the
 # server run as from there on. Started as any other uid it exports nothing: the
 # files must be readable as that uid, which is what upstream does today
-# (S-0003/D-3).
+# (Spec 0003 row 3).
 if [ "${uid}" = "0" ]; then
 	# Upstream's own refusal, kept here because the export below unsets the
 	# `_FILE` names: after that upstream's script would see only the value and

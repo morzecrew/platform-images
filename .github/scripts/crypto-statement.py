@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the crypto statement for one promoted index. See S-0007/D-3.
+"""Builds the crypto statement for one promoted index. See Spec 0007 row 3.
 
 Reads the index's raw JSON, each platform manifest's raw JSON and the census
 reports the publish legs uploaded. Every manifest that is not an attestation
@@ -71,7 +71,7 @@ def main():
                 reports.append(json.load(f))
         predicate = statement(index, manifests, reports, args.target)
     except (OSError, ValueError, KeyError, TypeError) as error:
-        print(f"FAIL: S-0007/D-3: {args.target}: {error}", file=sys.stderr)
+        print(f"FAIL: Spec 0007 row 3: {args.target}: {error}", file=sys.stderr)
         return 1
     with open(args.out, "w") as f:
         json.dump(predicate, f, indent=2)

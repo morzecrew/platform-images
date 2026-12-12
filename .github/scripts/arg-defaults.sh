@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compares each bake target's Dockerfile ARG defaults against the values the
-# bake passes for those arguments. See S-0002/D-1.
+# bake passes for those arguments. See Spec 0002 row 1.
 #
 # The drift this catches: a Renovate pull request moves a version in
 # docker-bake.hcl and leaves the Dockerfile's copy of the same default behind,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install, build, and hand a verified static bundle to /srv.
 #
-# S-0001/D-21. The verification is the reason this script exists: a build that
+# Spec 0001 row 21. The verification is the reason this script exists: a build that
 # emits nothing currently produces a container that serves 404 for every path,
 # diagnosed in a browser long after publish. Here it fails the build instead.
 set -Eeuo pipefail
@@ -37,7 +37,7 @@ cd "${APP_ROOT}"
 
 [ -f package.json ] || die "no package.json in ${APP_ROOT}. Is the project copied in before this runs?"
 
-# S-0001/D-21: installs use a frozen lockfile. `npm ci` requires one and
+# Spec 0001 row 21: installs use a frozen lockfile. `npm ci` requires one and
 # refuses when it disagrees with package.json, which is exactly the guarantee
 # the two projects running `npm install` today do not have. Checked explicitly
 # so the failure names the cause rather than quoting npm's own wording, which

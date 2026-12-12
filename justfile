@@ -26,7 +26,7 @@ bake *targets:
 
 # Refuses by default: both of its failure modes are silent. On the default
 # buildx driver it publishes no attestations and says nothing about it
-# (S-0001/D-5), and it skips the smoke gate S-0001/D-6 requires of every
+# (Spec 0001 row 5), and it skips the smoke gate Spec 0001 row 6 requires of every
 # publishing run. The supported path is .github/workflows/publish.yaml, which
 # builds by digest, smoke-tests that digest, then promotes the tags.
 

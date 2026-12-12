@@ -50,7 +50,7 @@ jobs:
       - name: Test the shared env-config helper
         run: sh shared/test/run.sh -v
 
-      # S-0002/D-1: every bake target named after its directory has to keep its
+      # Spec 0002 row 1: every bake target named after its directory has to keep its
       # Dockerfile's ARG defaults in step with the values the bake passes, so a
       # Renovate move that edits one copy and leaves the other fails here rather
       # than in an image built off the bake.
@@ -60,7 +60,7 @@ jobs:
       - name: Check bake argument defaults
         run: bash .github/scripts/arg-defaults.sh
 
-      # S-0001/D-23: follow-digest.yaml runs main's copy of this on Renovate's
+      # Spec 0001 row 23: follow-digest.yaml runs main's copy of this on Renovate's
       # branches and pushes what it writes, so its test runs on every change.
       - name: Test the digest follower
         run: bash .github/scripts/test-follow-digest.sh
@@ -68,12 +68,12 @@ jobs:
       - name: Test the affected-target planner
         run: bash .github/scripts/test-affected-targets.sh
 
-      # S-0006/D-5 and D-6: every leg below runs the census on its image, so
+      # Spec 0006 row 5 and row 6: every leg below runs the census on its image, so
       # the reader and its policy are tested before any leg relies on them.
       - name: Test the crypto census
         run: bash .github/scripts/test-crypto-census.sh
 
-      # S-0007/D-3: publish's attest job builds each index's statement with it.
+      # Spec 0007 row 3: publish's attest job builds each index's statement with it.
       - name: Test the crypto statement
         run: bash .github/scripts/test-crypto-statement.sh
 
@@ -85,7 +85,7 @@ jobs:
       # naming convention to get wrong. publish.yaml resolves it the same way.
       #
       # Every target needs its smoke test, but only the targets this pull
-      # request affects get legs (S-0001/D-10): a change to one image builds
+      # request affects get legs (Spec 0001 row 10): a change to one image builds
       # that image, a change to shared/ builds the images that read it, and a
       # change to this workflow builds everything. A dispatch builds everything.
       # The --with pairs are the legs below that build a second target.
@@ -192,12 +192,12 @@ jobs:
           done
           podman images
 
-      # S-0006/D-7: what each binary's TLS stack is, read from the filesystem
-      # of the image the smoke test then runs, with D-6's policy applied: a Go
+      # Spec 0006 row 7: what each binary's TLS stack is, read from the filesystem
+      # of the image the smoke test then runs, with Spec 0006 row 6's policy applied: a Go
       # binary whose default turns X25519MLKEM768 off fails the leg here,
       # unless crypto-exceptions.json names it with a date not yet past. The
       # report is bound to this image's ID, not to a pushed digest; binding and
-      # signing it belong beside S-0005's attestation.
+      # signing it belong beside Spec 0005's attestation.
       #
       # tar keeps the image's modes, so the tree is made readable first: a
       # binary only root could read would otherwise be reported as unreadable
@@ -272,7 +272,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # The extension mechanism's build tests (S-0001/D-19). They cannot live
+      # The extension mechanism's build tests (Spec 0001 row 19). They cannot live
       # in smoke.sh, which gets one built image: two assert that a bad
       # PG_EXTENSIONS *fails the build*, and the third needs an image without
       # cron, which no shipped variant is. That one is the test that must never
@@ -285,7 +285,7 @@ jobs:
         if: matrix.target == 'postgres'
         run: bash images/postgres/test-extensions.sh
 
-      # build-js-app's battery (S-0001/D-21). Same reason it cannot live in
+      # build-js-app's battery (Spec 0001 row 21). Same reason it cannot live in
       # smoke.sh: it needs fixture projects, builds that must *fail*, and a
       # second image to serve the result. The script builds its own npm-builder.
       #

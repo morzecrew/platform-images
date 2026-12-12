@@ -1,0 +1,253 @@
+# telltale: the graded decision rows of spec 0001. Written only by the telltale command
+# (telltale row add|grade|amend|decline, from the Claude Code plugin github.com/morzecrew/telltale);
+# never edit this file by hand. LOCKED: code that contradicts the row halts the builder, who
+# asks the owner. ASSUMED: depart if building proves it wrong, and log it. OPEN: decide, and log it.
+spec: 1
+decisions:
+- id: 1
+  grade: ASSUMED
+  text: |-
+    An image is `images/<name>/` holding a `Dockerfile`, a `README.md`, a `smoke.sh` and an optional `rootfs/`, and that directory is its build context. A variant is a bake target over the same directory and shares its `smoke.sh`.
+
+    Consequence: an image is read in one directory, and CI refuses an image with no smoke test.
+  paths:
+  - "images/*/Dockerfile"
+  - "images/*/README.md"
+  - "images/*/smoke.sh"
+- id: 2
+  grade: ASSUMED
+  text: |-
+    Admitting an image takes the nine touchpoints `images/README.md` lists. Every target needs a `DESCRIPTIONS` entry, because the bake indexes it directly, and `PACKAGES` and the `default` group are kept in step by hand.
+
+    Consequence: a target with no description fails every bake, and a package missing from `PACKAGES` escapes cleanup.
+  paths:
+  - docker-bake.hcl
+  - ".github/workflows/cleanup-images.yaml"
+  - README.md
+  - images/README.md
+- id: 3
+  grade: ASSUMED
+  text: |-
+    Versions live in `docker-bake.hcl`, where one variable feeds both an image's tag and its build argument. A Dockerfile's `ARG` default copies the bake value under the same `# renovate:` annotation, so one Renovate pull request moves both.
+
+    Consequence: a version moves in one place for the published image, and a local `docker build` lags until its default is moved too.
+  paths:
+  - docker-bake.hcl
+  - "images/*/Dockerfile"
+- id: 4
+  grade: ASSUMED
+  text: |-
+    Two tags are published per image: `:<version>`, which moves, and `:<version>-<yyyymmdd>-<run_id>.<run_attempt>`, which does not and exists only when CI sets `BUILD_STAMP`. There is no `latest`, and the docs call the digest the only true pin.
+
+    Consequence: a consumer can pin a build that never changes, and a local build carries only the moving tag.
+  paths:
+  - docker-bake.hcl
+  - ".github/workflows/publish.yaml"
+  - README.md
+- id: 5
+  grade: ASSUMED
+  text: |-
+    Every target inherits `_attested`, written in list form, `attest = ["type=provenance,mode=max", "type=sbom"]`, never in the shorthand. Those attestations are described everywhere as unsigned evidence. The signed statement is a separate GitHub artifact attestation on each promoted index digest, bound to `publish.yaml` on `main` (Spec 0005).
+
+    Consequence: every image carries max-mode provenance and an SBOM, and nobody reads them as a signature.
+  paths:
+  - docker-bake.hcl
+  - README.md
+  - ".github/workflows/publish.yaml"
+- id: 6
+  grade: ASSUMED
+  text: |-
+    Each platform builds once on a native runner and pushes by digest, untagged. It then pulls that digest and runs the context's `smoke.sh`. A promote job runs `imagetools create` only after both legs pass and a dry-run index shows both platforms with matching attestations. A target with no `smoke.sh` is refused before anything builds.
+
+    Consequence: no tag ever names an image that was not smoke-tested on its own platform.
+  paths:
+  - ".github/workflows/publish.yaml"
+- id: 7
+  grade: ASSUMED
+  text: |-
+    Publishing is CI's. `just publish` refuses unless `I_KNOW_THIS_IS_UNGATED=1`, and `just push` only moves a tag that already exists.
+
+    Consequence: a local publish cannot skip the smoke gate or the attestations by accident.
+  paths:
+  - justfile
+  - README.md
+  - images/README.md
+- id: 8
+  grade: ASSUMED
+  text: |-
+    Publish and cleanup share `concurrency: ghcr-mutations` with `cancel-in-progress: false`. Cleanup runs Monday 04:00 UTC and the uncached scheduled rebuild Monday 05:00 UTC. A failed scheduled rebuild comments on one reused issue.
+
+    Consequence: the registry is never mutated by two workflows at once, and a broken weekly rebuild is one issue, not a pile.
+  paths:
+  - ".github/workflows/publish.yaml"
+  - ".github/workflows/cleanup-images.yaml"
+- id: 9
+  grade: ASSUMED
+  text: |-
+    Every target is built, smoked and published for linux/amd64 and linux/arm64, each on a native runner and never under QEMU; `just publish` forces both. xray also publishes a darwin/arm64 manifest, cross-compiled in its arm64 leg, smoke-tested from its pushed digest on a macOS runner and only then promoted with the other two; `just publish` adds it. Docker on a Mac still pulls linux/arm64 from the same index.
+
+    Consequence: an arm64 host pulls a tested image, and promotion refuses a single-platform index.
+  paths:
+  - ".github/workflows/publish.yaml"
+  - ".github/workflows/bake.yaml"
+  - justfile
+- id: 10
+  grade: ASSUMED
+  text: |-
+    Both workflows' path filters cover `docker-bake.hcl`, `images/**`, `shared/**` and their own file, and leave out READMEs. Within a run, only the targets the change affects get legs: those whose `bake --print` definition differs from the base commit's, or whose context, local named context or Dockerfile holds a changed file other than a README.md or AGENTS.md, a moved file counting for both ends, plus any target that builds on one of them; a pull request compares with its merge commit's first parent, and a push with the commit the last successful publish run triggered by a push built, so the changes of a failed or superseded run are taken by the next. In bake, a change to `bake.yaml`, the planner, or the crypto census or its exceptions (Spec 0006 row 7) affects every target. Publish counts only image inputs, so a change to CI alone, `publish.yaml` included, selects no target. A schedule, a dispatch naming no target or a base that cannot be compared affects every target. A publish dispatch naming targets builds them and compares as a push does, and publish refuses any ref but `main`. xray's Mac job runs only when the plan lists xray. The required check "Bake Images (build only)" is an `if: always()` aggregate that passes a skipped matrix only when the plan listed no target, and a skipped Mac job only when it did not list xray. Actions are pinned by full SHA with a version comment, every checkout sets `persist-credentials: false`, and values reach `run:` through `env:`.
+
+    Consequence: a change under `shared/` runs CI, and an automerged update cannot skip the required check.
+  paths:
+  - ".github/workflows/*.yaml"
+  - ".github/scripts/*affected-targets*"
+- id: 11
+  grade: ASSUMED
+  text: |-
+    A smoke script takes one image reference, exits non-zero on failure and runs under rootless Podman. It reads its expectations from the artifact's labels and manifest, and asserts what must be absent as well as what must be present. A build-stage image is smoked for its toolchain and helpers, not for `--help`. A multi-build battery lives in `test-*.sh`.
+
+    Consequence: a smoke test fails on an image that lies about itself, not only on one that will not start.
+  paths:
+  - "images/*/smoke.sh"
+  - "images/*/test-*.sh"
+- id: 12
+  grade: ASSUMED
+  text: |-
+    Configuration comes through two channels: curated `<PREFIX>_<NAME>` and passthrough `<PREFIX>_CONF__<key>`. An upstream name is never intercepted. caddy has no passthrough, so `CADDY_CONF__*` is reported, and its nine unprefixed names work as aliases with a warning. caddy-acmedns and caddy-l4 have neither and no entrypoint: each is upstream's image with one module built in, configured by its Caddyfile alone, which reads the environment through Caddy's own `{$VAR}` expansion.
+
+    Consequence: an operator configures every image the same way, and an upstream variable keeps its upstream meaning.
+  paths:
+  - shared/rootfs/lib/envconf.sh
+  - "images/*/rootfs/entrypoint.sh"
+  - "images/*/README.md"
+- id: 13
+  grade: ASSUMED
+  text: |-
+    Passthrough is allowlisted, never denylisted. An unknown key aborts under `_CONF_STRICT=fail`, and a missing allowlist always aborts. The allowlist holds upstream's canonical spelling. An unknown `<PREFIX>_*` name warns, except control names and `_FILE`. postgres keeps `PG_CONF_STRICT_MODE` and `PG_CONF_ALLOWLIST_PATH` beside the contract's names.
+
+    Consequence: a setting no allowlist names never reaches the server's configuration.
+  paths:
+  - "images/*/rootfs/allowlist.conf"
+  - "images/*/rootfs/denylist.conf"
+  - shared/rootfs/lib/envconf.sh
+- id: 14
+  grade: ASSUMED
+  text: |-
+    A curated and a passthrough setting for one key, or two spellings of one name, abort startup naming both. The wire format is NUL-delimited and a value with a newline is refused. Values are read through `awk ENVIRON`, never `eval`.
+
+    Consequence: no value can add configuration it does not name, and no ambiguity is resolved silently.
+  paths:
+  - shared/rootfs/lib/envconf.sh
+  - images/caddy/rootfs/entrypoint.sh
+  - images/postgres/rootfs/entrypoint.sh
+  - images/valkey/rootfs/entrypoint.sh
+- id: 15
+  grade: ASSUMED
+  text: |-
+    Precedence is baked, then mounted, then environment. A startup summary goes to stderr before `exec`: keys printed, values of secret-like keys redacted (`!secret`, and PASSWORD, TOKEN, SECRET, KEY as a segment, HEADERS). `source=` is required only where the layers can be enumerated. postgres prints a fourth layer, `ALTER SYSTEM` (`source=sql`), and caddy prints `image default < environment`.
+
+    Consequence: an operator reads where each setting came from in the container's log, and no secret appears there.
+  paths:
+  - shared/rootfs/lib/envconf.sh
+  - "images/*/rootfs/entrypoint.sh"
+  - "images/postgres/rootfs/conf.d/*"
+- id: 16
+  grade: ASSUMED
+  text: |-
+    `<NAME>_FILE` wins over `<NAME>` for an image-owned or declared name. A file that is missing, unreadable, not regular, over 64 KiB, not UTF-8 or holds a NUL exits 78, naming the variable and the path and never the content, and the file is read once. postgres keeps upstream's handling, and python-distroless resolves only `ENVFILE_NAMES` through the opt-in `envfile-exec`.
+
+    Consequence: a secret mounted as a file is read safely or the container refuses to start.
+  paths:
+  - shared/rootfs/lib/envconf.sh
+  - images/flyway/rootfs/entrypoint.sh
+  - images/valkey/rootfs/entrypoint.sh
+  - images/python-distroless/rootfs/envfile-exec
+- id: 17
+  grade: ASSUMED
+  text: |-
+    `shared/` holds only files two or more images use. They reach an image through the bake's named context `contexts = { shared = "./shared" }`, never by copy. The helper is POSIX sh and runs under busybox, dash and bash. The Go module `shared/go` is standard library only, and an entrypoint module reaches it through a `replace` to the relative path its Dockerfile copies the context to.
+
+    Consequence: a fix to the shared helper reaches every image that uses it at its next build.
+  paths:
+  - "shared/**"
+  - docker-bake.hcl
+- id: 18
+  grade: ASSUMED
+  text: |-
+    No entrypoint renders configuration through a templating engine; each image uses its server's native expansion. xray's and mihomo's servers have none, so their entrypoints replace a JSON object that is exactly `{"$file": "<absolute path>"}` with the value that file yields, xray's also `{"$vlessDecryption": "<absolute path>"}`, `{"$vlessClients": "<absolute path>"}` or `{"$vlessClients": {"devices": "<absolute path>", "relays": "<absolute path>" or an array of relay/1 lines, "seed": "<absolute path>"}}`, `{"$hysteriaUsers": "<absolute path>"}` or `{"$hysteriaUsers": {"clients": "<absolute path>", "key": "<absolute path>"}}`, `{"$selfSigned": {"seed": "<absolute path>", "name": "<DNS name>"}}`, `{"$proxy": "<absolute path>"}`, `{"$accounts": "<absolute path>"}`, `{"$wireguard": "<absolute path>"}`, `{"$upstreams": "<absolute path>"}`, `{"$subscription": "<absolute path>"}`, `{"$gateway": {"servers": "<absolute path>", ...}}`, `{"$gatewayClients": "vless", "hysteria" or {"hysteria": "<absolute path>"}}` or `{"$canary": {"targets": "<absolute path>", "udp_target": "<host>:<port>"}}`, and substitute nothing else.
+
+    Consequence: configuration is read by the server that owns it, with no second syntax in between.
+  paths:
+  - "images/*/rootfs/entrypoint.sh"
+  - images/caddy/rootfs/Caddyfile
+  - images/caddy/Dockerfile
+  - images/xray/entrypoint/main.go
+  - images/mihomo/entrypoint/main.go
+  - shared/go/envconf/resolve.go
+- id: 19
+  grade: ASSUMED
+  text: |-
+    `PG_EXTENSIONS` is checked against the five-column manifest, and an unknown name fails the build. The preload line and the `io.morze.postgres.extensions` label are generated from that one argument, the label in the Dockerfile. A variant is a tag suffix on one package, its set written literally in its target, and there are at most three variants with the default; the unsuffixed tag is cron and pgroonga.
+
+    Consequence: an image's extensions are what its label says, and adding one is a manifest line and a target.
+  paths:
+  - images/postgres/Dockerfile
+  - "images/postgres/rootfs/*extensions*"
+  - images/postgres/test-extensions.sh
+  - docker-bake.hcl
+- id: 20
+  grade: ASSUMED
+  text: |-
+    valkey's `maxmemory` is 75% of the cgroup's `memory.max`, with a warned 256 MiB fallback. One switch sets persistence, `off`, `rdb` or `aof`. Persistence with an `allkeys-*` or implicit eviction policy is refused, judged on the assembled configuration. `FLUSHALL`, `FLUSHDB` and `KEYS` are renamed. The base is Alpine.
+
+    Consequence: a valkey container neither outgrows its memory limit nor evicts data it was told to persist.
+  paths:
+  - "images/valkey/**"
+- id: 21
+  grade: ASSUMED
+  text: |-
+    npm-builder installs with `npm ci` against a lockfile and writes to `/srv`, `BUILD_OUTPUT_DIR` defaulting to `dist`. An empty output, no `index.html`, or output no newer than a pre-build marker fails the build. `NODE_ENV` and `CI` stay unset and the npm cache is `/cache`. Node is the Active LTS major and is never automerged. The runtime is `caddy`, never a Node image.
+
+    Consequence: a stale or empty bundle cannot ship as a build's output.
+  paths:
+  - "images/npm-builder/**"
+- id: 22
+  grade: ASSUMED
+  text: |-
+    One exact-patch `DISTROLESS_PYTHON_VERSION` drives both uv-builder and python-distroless, and uv-builder's tag is the minor.
+
+    Consequence: an application built on uv-builder runs on the same Python patch in python-distroless.
+  paths:
+  - docker-bake.hcl
+  - images/uv-builder/Dockerfile
+  - images/python-distroless/Dockerfile
+- id: 23
+  grade: ASSUMED
+  text: |-
+    Versions are tracked only through `# renovate:` annotations directly above a `variable` or `ARG` line in `docker-bake.hcl`, and the same annotation directly above each Dockerfile `ARG` default that copies the value. The dockerfile manager is off except for `docker/dockerfile`, Renovate reads patch tags only, and automerge is on except for Node and `alpine`. `ALPINE_VERSION` is a release, read with `versioning=docker` so that it moves to a release and never to a patch tag. An upstream image pinned as `<P>_IMAGE_DIGEST` beside `<P>_VERSION` has its digest moved on Renovate's branch by `follow-digest.yaml`, only while the branch moves the version and still carries the base's digest, and only to an index holding linux/amd64 and linux/arm64. The push uses the follow-digest GitHub App's token, so that it starts the `pull_request` run the required check is counted from.
+
+    Consequence: a version without its annotation is invisible to Renovate, and an RC never ships as a release.
+  paths:
+  - ".github/renovate.json"
+  - docker-bake.hcl
+  - "images/*/Dockerfile"
+  - ".github/workflows/follow-digest.yaml"
+  - ".github/scripts/*follow-digest.sh"
+- id: 24
+  grade: ASSUMED
+  text: |-
+    caddy's WAF includes CRS from `/opt/coraza/owasp-crs/*.conf` with upstream's setup example unmodified. Every WAF `Include` must match a file or startup refuses, and `overrides/` ships a placeholder. The Coraza body limit is derived from `CADDY_REQUEST_BODY_MAX_SIZE`.
+
+    Consequence: the WAF never runs without its rules, and one body limit applies.
+  paths:
+  - "images/caddy/rootfs/**"
+  - images/caddy/Dockerfile
+- id: 25
+  grade: ASSUMED
+  text: |-
+    An image is admitted by route 1, hand-rolled in two or more projects, or route 2, the same upstream run and diverged in two or more; a pair counts once. `xray`, `mihomo`, `openvpn`, `caddy-acmedns` and `caddy-l4` are the images admitted on neither, by their owner's calls on #125, #140, #144, #161 and #170, and their rows say so. Refusals are recorded under "Admissions on record". An image unused for a year is deleted, its package frozen by default and kept in `PACKAGES`. The annual workflow opens the review issue on 8 January with a consumer scan.
+
+    Consequence: an image enters and leaves by a rule, not by whoever needs it first.
+  paths:
+  - images/README.md
+  - ".github/workflows/annual-image-review.yaml"
+  - ".github/workflows/cleanup-images.yaml"

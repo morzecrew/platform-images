@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks crypto-statement.py against fixture JSON: an index with linux/amd64
 # and linux/arm64 image manifests and their attestation manifests, each
-# manifest's raw JSON, and census reports. See S-0007/D-3.
+# manifest's raw JSON, and census reports. See Spec 0007 row 3.
 #
 # Invoked as: test-crypto-statement.sh
 set -euo pipefail
@@ -90,7 +90,7 @@ run() {
 	[ "${rc}" = "${want}" ] || { cat "${WORK}/${name}.out" >&2; fail "${name}: exit ${rc}, expected ${want}"; }
 	if [ "${want}" != 0 ]; then
 		[ ! -e "${WORK}/out-${name}.json" ] || fail "${name}: a statement was written on failure"
-		grep -q '^FAIL: S-0007/D-3: xray: ' "${WORK}/${name}.out" || fail "${name}: no FAIL line says why"
+		grep -q '^FAIL: Spec 0007 row 3: xray: ' "${WORK}/${name}.out" || fail "${name}: no FAIL line says why"
 	fi
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks follow-digest.sh against a fixture repository, with a resolver that
-# stands in for the registry and records what it was asked. See S-0001/D-23.
+# stands in for the registry and records what it was asked. See Spec 0001 row 23.
 #
 # Invoked as: test-follow-digest.sh
 set -euo pipefail
