@@ -148,6 +148,22 @@ func TestFetchThroughTheProxy(t *testing.T) {
 	}
 }
 
+// A body refused through the proxy is not fetched again directly, from
+// outside the tunnel; a proxy that gives no body still falls back.
+func TestARefusedBodyIsNotFetchedDirectly(t *testing.T) {
+	refused := `{"outbounds": [{"protocol": "freedom", "tag": "dotdash-x"}]}`
+	_, u, direct := subServer(t, 200, refused)
+	proxy, _, _ := subServer(t, 200, refused)
+	p, _ := url.Parse(proxy.URL)
+	if _, err := getURL("f", u, p); err == nil || !strings.Contains(err.Error(), `is "freedom"`) || *direct != 0 {
+		t.Fatalf("a refused body: %v, %d direct fetch(es)", err, *direct)
+	}
+	proxy.Close()
+	if _, err := getURL("f", u, p); err == nil || *direct != 1 {
+		t.Fatalf("a proxy that is down: %v, %d direct fetch(es)", err, *direct)
+	}
+}
+
 func TestSubscriptionResolvesAndRedacts(t *testing.T) {
 	subs = map[string][]byte{}
 	_, u, n := subServer(t, 200, subConfig)

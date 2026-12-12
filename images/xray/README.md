@@ -642,7 +642,8 @@ each fetch tries them in turn, from the first every time, as the preferred
 one, and takes the first that serves a config. Each goes through
 `XRAY_SUBSCRIPTION_PROXY` when it is set (an inbound of this Xray, so the
 subscription comes through the tunnel where only the tunnel gets through) and
-directly when that fails. The file is read again on each fetch, so a URL
+directly when that gets no body. A body refused for what it holds is not
+fetched again directly, outside the tunnel: the next URL is tried. The file is read again on each fetch, so a URL
 added there or taken out counts from the next one. When the outbounds
 changed, the whole source is resolved again and tested with `xray run -test`
 in a directory beside the running config. Xray restarts on it only if it
