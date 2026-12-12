@@ -202,13 +202,17 @@ func get(name string, us []subURL, proxy *url.URL) ([]byte, error) {
 	return nil, fmt.Errorf("none of its %d URLs served a config", len(us))
 }
 
+// refusal is a body fetched and refused for what it holds. Fetched again
+// directly it would come back the same, from outside the tunnel.
+type refusal struct{ error }
+
 // getURL fetches through proxy first when it is set, and directly when that
-// fails.
+// got no body Xray could be given.
 func getURL(name, u string, proxy *url.URL) ([]byte, error) {
 	if proxy != nil {
 		b, err := fetch(u, proxy)
-		if err == nil {
-			return b, nil
+		if _, refused := err.(refusal); err == nil || refused {
+			return b, err
 		}
 		fmt.Fprintf(os.Stderr, "subscription: %s: through XRAY_SUBSCRIPTION_PROXY: %v\n", name, err)
 	}
@@ -250,7 +254,11 @@ func fetch(u string, proxy *url.URL) (_ []byte, err error) {
 				msg = strings.ReplaceAll(msg, p, "…")
 			}
 		}
-		err = errors.New(msg)
+		if _, refused := err.(refusal); refused {
+			err = refusal{errors.New(msg)}
+		} else {
+			err = errors.New(msg)
+		}
 	}()
 	resp, err := tr.RoundTrip(req)
 	if err != nil {
@@ -264,10 +272,15 @@ func fetch(u string, proxy *url.URL) (_ []byte, err error) {
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("could not be read (%v)", err)
+	case len(b) == 0:
+		return nil, errors.New("serves nothing")
 	case len(b) > subMax:
-		return nil, fmt.Errorf("serves more than %d bytes", subMax)
+		return nil, refusal{fmt.Errorf("serves more than %d bytes", subMax)}
 	}
-	return outbounds(b)
+	if b, err = outbounds(b); err != nil {
+		return nil, refusal{err}
+	}
+	return b, nil
 }
 
 // The protocols a subscription's outbounds may use: what dotdash serves,
@@ -347,7 +360,7 @@ func readCache(name string) []byte {
 	}
 	b, err = outbounds(append(append([]byte(`{"outbounds":`), b...), '}'))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "subscription: %s: the copy in XRAY_SUBSCRIPTION_CACHE is not used: it %v\n", name, err)
+		fmt.Fprintf(os.Stderr, "subscription: %s: the copy in XRAY_SUBSCRIPTION_CACHE is not used: %v\n", name, err)
 		return nil
 	}
 	return b

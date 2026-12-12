@@ -74,6 +74,7 @@ func TestFetchRefusesWithoutTheURL(t *testing.T) {
 	}{
 		{404, "nope", "answered 404 Not Found"},
 		{200, "dmxlc3M6Ly8=", "serves no Xray config"},
+		{200, "", "serves nothing"},
 		{200, `{"outbounds": []}`, "no outbounds"},
 		{200, `{"outbounds": [{"tag": "x"}]}`, "outbound 1 has no protocol"},
 		// Only what dotdash serves: a body that could route traffic elsewhere
@@ -145,6 +146,27 @@ func TestFetchThroughTheProxy(t *testing.T) {
 	p, _ := url.Parse(proxy.URL)
 	if _, err := fetch("http://sub.example.net/0123", p); err != nil || !via {
 		t.Fatalf("through the proxy: %v, via %v", err, via)
+	}
+}
+
+// A body refused through the proxy is not fetched again directly, from
+// outside the tunnel; a proxy that gives no body still falls back.
+func TestARefusedBodyIsNotFetchedDirectly(t *testing.T) {
+	refused := `{"outbounds": [{"protocol": "freedom", "tag": "dotdash-x"}]}`
+	_, u, direct := subServer(t, 200, refused)
+	proxy, _, _ := subServer(t, 200, refused)
+	p, _ := url.Parse(proxy.URL)
+	if _, err := getURL("f", u, p); err == nil || !strings.Contains(err.Error(), `is "freedom"`) || *direct != 0 {
+		t.Fatalf("a refused body: %v, %d direct fetch(es)", err, *direct)
+	}
+	proxy.Close()
+	if _, err := getURL("f", u, p); err == nil || *direct != 1 {
+		t.Fatalf("a proxy that is down: %v, %d direct fetch(es)", err, *direct)
+	}
+	empty, _, _ := subServer(t, 200, "")
+	p, _ = url.Parse(empty.URL)
+	if _, err := getURL("f", u, p); err == nil || *direct != 2 {
+		t.Fatalf("an empty body through the proxy: %v, %d direct fetch(es)", err, *direct)
 	}
 }
 
