@@ -9,7 +9,7 @@ ARG MIHOMO_VERSION=1.19.35
 # is not the same image; the digest is what makes a rebuild here ship the same
 # geodata. Moved with the version by .github/workflows/follow-digest.yaml --
 # see docker-bake.hcl.
-ARG MIHOMO_IMAGE_DIGEST=sha256:4c2495d705f152897a58eac410350f243835fd01ce2fe44949a571faa824d532
+ARG MIHOMO_IMAGE_DIGEST=sha256:7f176a7a6d3f7b6a96aef3c3c811962c58e95e2508f30f6d5fc4a1d9f5936c40
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.5
 
