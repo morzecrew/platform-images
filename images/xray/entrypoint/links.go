@@ -3,9 +3,10 @@ package main
 // xray-entrypoint links prints what Xray's observatory last measured of each
 // outbound it probes, read from Xray's metrics listener (XRAY_METRICS_URL,
 // its config's "metrics"), fastest first: whether the last probe got
-// through, how long that probe took, and how long ago it ran. The fastest
-// live one is what a leastPing balancer over them all picks for a new
-// connection.
+// through, and how long it took. The fastest live one is what a leastPing
+// balancer over them all picks for a new connection. A burstObservatory
+// keeps no time or error of a probe, so neither is shown; an observatory's
+// last error is.
 
 import (
 	"cmp"
@@ -28,10 +29,7 @@ type linkStatus struct {
 	Alive     bool   `json:"alive"`
 	Delay     int64  `json:"delay"`
 	LastError string `json:"last_error_reason"`
-	LastTry   int64  `json:"last_try_time"`
 }
-
-var linksNow = time.Now
 
 func linksCmd(w io.Writer) int {
 	base := img.Get("XRAY_METRICS_URL")
@@ -62,11 +60,11 @@ func linksCmd(w io.Writer) int {
 		fmt.Fprintln(w, "links: no outbound probed yet: is an observatory in the config, and has a minute passed since Xray started?")
 		return 1
 	}
-	writeLinks(w, vars.Observatory, linksNow())
+	writeLinks(w, vars.Observatory)
 	return 0
 }
 
-func writeLinks(w io.Writer, obs map[string]linkStatus, now time.Time) {
+func writeLinks(w io.Writer, obs map[string]linkStatus) {
 	links := make([]linkStatus, 0, len(obs))
 	for tag, s := range obs {
 		s.Tag = cmp.Or(s.Tag, tag)
@@ -88,7 +86,7 @@ func writeLinks(w io.Writer, obs map[string]linkStatus, now time.Time) {
 		return cmp.Compare(a.Tag, b.Tag)
 	})
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "LINK\tSTATE\tPROBE\tCHECKED\t")
+	fmt.Fprintln(tw, "LINK\tSTATE\tPROBE\t")
 	for i, s := range links {
 		state, probe, note := "down", "-", s.LastError
 		if s.Alive {
@@ -97,11 +95,7 @@ func writeLinks(w io.Writer, obs map[string]linkStatus, now time.Time) {
 				note = "fastest"
 			}
 		}
-		checked := "never"
-		if s.LastTry > 0 {
-			checked = fmt.Sprintf("%s ago", now.Sub(time.Unix(s.LastTry, 0)).Round(time.Second))
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Tag, state, probe, checked, note)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Tag, state, probe, note)
 	}
 	tw.Flush()
 }

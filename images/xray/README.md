@@ -1341,10 +1341,10 @@ outbound it probes, read from Xray's metrics listener at
 "listen": "127.0.0.1:7893"}` and an `observatory` or `burstObservatory`.
 
 ```text
-LINK                   STATE  PROBE   CHECKED
-dotdash-relay-1-hy2    up     142 ms  23s ago  fastest
-dotdash-relay-1        up     155 ms  41s ago
-dotdash-relay-1-xhttp  down   -       12s ago  context deadline exceeded
+LINK                   STATE  PROBE
+dotdash-relay-1-hy2    up     142 ms  fastest
+dotdash-relay-1        up     155 ms
+dotdash-relay-1-xhttp  down   -
 ```
 
 - **Order.** Live outbounds first, fastest first, then the rest by name.
@@ -1352,6 +1352,8 @@ dotdash-relay-1-xhttp  down   -       12s ago  context deadline exceeded
   a new connection.
 - **`PROBE`** is the last probe's time: one request through the outbound,
   its connection included, so more than a round trip.
+- **A down outbound's reason** is shown from an `observatory`. A
+  `burstObservatory` keeps none.
 - **The listener is read-only**, but it also serves Go's `/debug/pprof`, so
   keep it on loopback or a private network.
 

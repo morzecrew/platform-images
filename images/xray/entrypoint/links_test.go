@@ -6,24 +6,22 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestWriteLinks(t *testing.T) {
-	now := time.Unix(1_000_000, 0)
 	var b bytes.Buffer
 	writeLinks(&b, map[string]linkStatus{
-		"dotdash-relay-1":       {Alive: true, Delay: 155, LastTry: 1_000_000 - 41},
-		"dotdash-relay-1-hy2":   {Tag: "dotdash-relay-1-hy2", Alive: true, Delay: 142, LastTry: 1_000_000 - 23},
-		"dotdash-relay-1-xhttp": {LastError: "context deadline exceeded", LastTry: 1_000_000 - 12},
+		"dotdash-relay-1":       {Alive: true, Delay: 155},
+		"dotdash-relay-1-hy2":   {Tag: "dotdash-relay-1-hy2", Alive: true, Delay: 142},
+		"dotdash-relay-1-xhttp": {LastError: "context deadline exceeded"},
 		"dotdash-cdn-1":         {},
-	}, now)
+	})
 	want := []string{
-		"LINK                   STATE  PROBE   CHECKED",
-		"dotdash-relay-1-hy2    up     142 ms  23s ago  fastest",
-		"dotdash-relay-1        up     155 ms  41s ago",
-		"dotdash-cdn-1          down   -       never",
-		"dotdash-relay-1-xhttp  down   -       12s ago  context deadline exceeded",
+		"LINK                   STATE  PROBE",
+		"dotdash-relay-1-hy2    up     142 ms  fastest",
+		"dotdash-relay-1        up     155 ms",
+		"dotdash-cdn-1          down   -",
+		"dotdash-relay-1-xhttp  down   -       context deadline exceeded",
 	}
 	got := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
 	for i := range got {
@@ -40,7 +38,7 @@ func TestLinksCmd(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write([]byte(`{"cmdline": ["xray"], "observatory": {"a": {"alive": true, "delay": 9, "outbound_tag": "a", "last_try_time": 1}}}`))
+		w.Write([]byte(`{"cmdline": ["xray"], "observatory": {"a": {"alive": true, "delay": 9, "outbound_tag": "a", "health_ping": {"all": 1}}}}`))
 	}))
 	defer srv.Close()
 	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
