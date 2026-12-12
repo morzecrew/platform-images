@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 #
-# envconf.sh — the shared env-config contract. See S-0001/D-12 to D-16.
+# envconf.sh — the shared env-config contract. See Spec 0001 rows 12 to 16.
 #
 # Sourced by an image's entrypoint, never executed. POSIX sh: it has to run on
 # Alpine without adding bash, which rules out associative arrays and ${var,,}.
@@ -85,7 +85,7 @@ _envconf_allow_canon() {
 
 # A value that contains a newline cannot be represented by postgresql.conf,
 # valkey.conf or a key-value file. Accepting one only defers the corruption to
-# the server's parser, at a much worse moment (S-0001/D-14).
+# the server's parser, at a much worse moment (Spec 0001 row 14).
 _envconf_has_newline() {
 	case "$1" in
 	*"$_ENVCONF_NL"* | *"$_ENVCONF_CR"*) return 0 ;;
@@ -162,7 +162,7 @@ envconf_load_denylist() {
 #
 # $2, if given, is the space-delimited set of upstream keys the image wrote
 # from curated variables. A passthrough key that targets one of them aborts,
-# naming both (S-0001/D-14) -- the check lives here because this is
+# naming both (Spec 0001 row 14) -- the check lives here because this is
 # where the passthrough keys already are.
 envconf_collect() {
 	local prefix="$1"
@@ -234,7 +234,7 @@ envconf_collect() {
 }
 
 # Warn about <prefix>_* variables that are neither a curated name nor a
-# passthrough key (S-0001/D-13). A typo'd curated knob that silently
+# passthrough key (Spec 0001 row 13). A typo'd curated knob that silently
 # does nothing is the failure this contract exists to prevent, and one log line
 # is cheaper than that.
 #
@@ -248,7 +248,7 @@ envconf_collect() {
 #
 # $2 is every <prefix>_* name that is legitimately present: this image's
 # curated variables **and** any its base image defines. The second half is not
-# optional -- S-0001/D-12 says upstream names are never intercepted, and
+# optional -- Spec 0001 row 12 says upstream names are never intercepted, and
 # `valkey/valkey` sets `VALKEY_VERSION`, so omitting them makes this warn on
 # every start about a variable nobody set. A warning that always fires is the
 # thing the ignore list exists to prevent.
@@ -429,7 +429,7 @@ _envconf_render_pgbouncerconf() {
 }
 
 # Emit NUL-delimited quads for every setting a postgresql.conf-format file
-# assigns, for an image building the source map S-0001/D-15 requires.
+# assigns, for an image building the source map Spec 0001 row 15 requires.
 #
 #   envconf_scan_pgconf <file> <source> <origin>
 #
@@ -623,11 +623,11 @@ _envconf_summary_body() {
 
 # <NAME>_FILE wins over <NAME>. An unreadable <NAME>_FILE aborts rather than
 # falling back: starting with the wrong credential is worse than not starting
-# (S-0001/D-16).
+# (Spec 0001 row 16).
 #
 # Prints the value on stdout and nothing else, so it is safe to capture.
 # Refuse a newline-bearing value, for images that do not go through
-# envconf_collect. S-0001/D-14's rule is about what a config format can carry,
+# envconf_collect. Spec 0001 row 14's rule is about what a config format can carry,
 # and `caddy` reaches the same hazard by a different road: its values are
 # substituted into the Caddyfile by Caddy itself, where a newline is not a
 # corrupt record but a second directive. Verified: a newline in
@@ -636,7 +636,7 @@ _envconf_summary_body() {
 #   envconf_refuse_newline <label> <value>
 envconf_refuse_newline() {
 	if _envconf_has_newline "$2"; then
-		envconf_die "$1 contains a newline or carriage return, which no config format in scope can represent (S-0001/D-14)."
+		envconf_die "$1 contains a newline or carriage return, which no config format in scope can represent (Spec 0001 row 14)."
 	fi
 }
 

@@ -4,7 +4,7 @@
 # that version since <base> and left the digest behind. Renovate reads those
 # versions from GitHub releases, where prereleases are marked -- xray publishes
 # its prereleases as image tags of the same form -- so it cannot move the
-# digest itself. See S-0001/D-23.
+# digest itself. See Spec 0001 row 23.
 #
 # A version the branch has not moved is left alone, digest and all: upstream
 # rebuilds a tag with fresh geodata, and the pin exists to keep that out. So is
@@ -51,7 +51,7 @@ for dockerfile in images/*/Dockerfile; do
 		echo "follow-digest: cannot resolve ${ref}. If upstream has not published it yet, rerun this once it has." >&2
 		exit 1
 	fi
-	# Every target is built for both platforms (S-0001/D-9), and a branch's
+	# Every target is built for both platforms (Spec 0001 row 9), and a branch's
 	# digest is resolved once, so a single-platform manifest, or an index
 	# upstream has not finished, would stick.
 	if ! digest="$(jq -er '[.manifests[]?.platform | "\(.os)/\(.architecture)"] as $p

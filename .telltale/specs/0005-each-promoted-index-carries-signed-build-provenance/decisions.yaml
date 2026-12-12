@@ -1,0 +1,55 @@
+# telltale: the graded decision rows of spec 0005. Written only by the telltale command
+# (telltale row add|grade|amend|decline, from the Claude Code plugin github.com/morzecrew/telltale);
+# never edit this file by hand. LOCKED: code that contradicts the row halts the builder, who
+# asks the owner. ASSUMED: depart if building proves it wrong, and log it. OPEN: decide, and log it.
+spec: 5
+decisions:
+- id: 1
+  grade: ASSUMED
+  text: |-
+    The trusted signer is the workflow `morzecrew/platform-images/.github/workflows/publish.yaml` on `refs/heads/main`. The root README gives the `gh attestation verify` command that checks it.
+
+    Consequence: a digest built anywhere else fails a consumer's check, and renaming the workflow or moving promotion breaks every consumer's check at once.
+  paths:
+  - ".github/workflows/publish.yaml"
+  - README.md
+- id: 2
+  grade: ASSUMED
+  text: |-
+    The subject is each target's index digest, the reference a consumer pins. Per-platform manifests are not attested.
+
+    Consequence: the statement covers what a bundle pins, and a per-platform digest carries none.
+  paths:
+  - ".github/workflows/publish.yaml"
+- id: 3
+  grade: ASSUMED
+  text: |-
+    The BuildKit provenance and SBOM are unchanged, and are still described as unsigned. The signed statement sits beside them and replaces nothing.
+
+    Consequence: nobody reads the BuildKit attestations as a signature.
+  paths:
+  - README.md
+- id: 4
+  grade: ASSUMED
+  text: |-
+    `attest` is a job of its own after `promote`, one leg per target. It is the only job holding `id-token: write`. A failed leg fails the run, and a scheduled run reports it.
+
+    Consequence: an attestation failure leaves the tag on an unattested index, which a verifying consumer refuses until the failed jobs are re-run.
+  paths:
+  - ".github/workflows/publish.yaml"
+- id: 5
+  grade: ASSUMED
+  text: |-
+    The bundle is stored in this repository's attestations, and pushed to GHCR as a referrer of the index. No artifact storage record is created.
+
+    Consequence: the weekly cleanup keeps each bundle as its index's child, and deletes it only with the index.
+  paths:
+  - ".github/workflows/publish.yaml"
+- id: 6
+  grade: ASSUMED
+  text: |-
+    Signing uses the public-good Sigstore instance, as a public repository does. Digests published before the attest job existed stay unattested.
+
+    Consequence: anyone can verify a statement, and a consumer's check starts with the first publish after the change.
+  paths:
+  - ".github/workflows/publish.yaml"

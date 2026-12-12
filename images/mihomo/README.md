@@ -254,7 +254,7 @@ X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 before the classical
 groups, and reads no `GODEBUG`. `tlsmlkem=0` in the binary's build info, from
 upstream's `go 1.20` line, reaches only `crypto/tls`, which mihomo's own code
 uses for no handshake. So hybrid is offered with or without the environment:
-no `GODEBUG` turns it off, and no setting requires it (S-0006/D-10).
+no `GODEBUG` turns it off, and no setting requires it (Spec 0006 row 10).
 The smoke test sets `GODEBUG=tlsmlkem=0` and still sees a subscription
 fetch's ClientHello carry an X25519MLKEM768 key share.
 

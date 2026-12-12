@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test for the pgbouncer image. See S-0001/D-11.
+# Smoke test for the pgbouncer image. See Spec 0001 row 11.
 #
 # This image is a pooler, so it needs something to pool: a `postgres:18` sidecar
 # on a network of its own runs with scram-sha-256, which means the password the
@@ -201,7 +201,7 @@ got="$(psql_client "${PW}" postgres -c 'select current_user' 2>&1 || true)"
 	fail "a login through 6432 returned '${got}', expected the pooled user"
 
 # The plain variable is set to a value that must *not* be in force: _FILE wins
-# (S-0001/D-16).
+# (Spec 0001 row 16).
 "${ENGINE}" rm -f "${CTR}" >/dev/null
 start_pooler -e PGBOUNCER_DB_PASSWORD=not-the-file-password
 wait_pooler
@@ -391,7 +391,7 @@ expect_refusal "a passthrough value that starts an include" "%include" \
 
 # --- 9. started as root: a password file owned by any uid at 0400 ---------
 
-# The image's USER is root (S-0003/D-1). Started as uid 0 the entrypoint reads
+# The image's USER is root (Spec 0003 row 1). Started as uid 0 the entrypoint reads
 # the password file, writes pgbouncer.ini and userlist.txt, gives both to 70,
 # and execs the pooler under setpriv -- so the file may be owned by anyone, at
 # any mode, and the process that listens still runs as 70 and never as root.
@@ -461,7 +461,7 @@ expect_refusal "PGBOUNCER_DB_PASSWORD_FILE unreadable as --user 70" \
 
 # --- 11. the client leg negotiates hybrid key exchange by default ---------
 
-# S-0006/D-9: pgbouncer leaves OpenSSL's default group list in place, which
+# Spec 0006 row 9: pgbouncer leaves OpenSSL's default group list in place, which
 # offers X25519MLKEM768, and it cannot be made to require it:
 # client_tls_ecdhcurve = X25519MLKEM768 is a fatal startup error in 1.26.1.
 # So the default is what is asserted. The certificate is throwaway, made by

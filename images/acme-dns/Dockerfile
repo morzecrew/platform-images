@@ -35,7 +35,7 @@ WORKDIR /src
 RUN --mount=type=bind,source=patches,target=/patches \
     apk add --no-cache patch >/dev/null \
     && for p in /patches/*.patch; do patch -p1 --no-backup-if-mismatch <"${p}" || exit 1; done
-# S-0006/D-4: upstream's go.mod declares an old `go` line, and Go keeps that
+# Spec 0006 row 4: upstream's go.mod declares an old `go` line, and Go keeps that
 # release's TLS defaults for its main module: hybrid ML-KEM key exchange off,
 # SHA-1 TLS 1.2 handshake signatures allowed. A godebug block in go.mod is
 # written into the binary's build info as its defaults. An operator's own

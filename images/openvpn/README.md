@@ -248,7 +248,7 @@ server runs it. The kill switch is the `run` command's alone.
 
 ## Key exchange
 
-In the root README's words ([S-0008](../../.torve/specs/S-0008/document.yaml)):
+In the root README's words ([Spec 0008](../../.telltale/specs/0008-proxy-key-exchanges-are-stated-and-three-are-tested/design.md)):
 
 - OpenVPN sets TLS groups only when `tls-groups` is given, so the control
   channel offers OpenSSL 3.5's defaults, X25519MLKEM768 among them. Whether it

@@ -2,8 +2,8 @@
 # Checks crypto-census.py against a fixture rootfs built from synthetic files:
 # Go build info laid out as debug/buildinfo reads it, an OpenSSL and a LibreSSL
 # banner, an ELF that links libssl, a rustls registry path, a JDK release file
-# and two 64-bit Mach-O files. See S-0006/D-5 (the facts), S-0006/D-6 (the
-# policy) and S-0007/D-1 and D-2 (--warn-expired, Mach-O).
+# and two 64-bit Mach-O files. See Spec 0006 row 5 (the facts), Spec 0006 row 6 (the
+# policy) and Spec 0007 row 1 and row 2 (--warn-expired, Mach-O).
 #
 # Invoked as: test-crypto-census.sh
 set -euo pipefail
@@ -195,7 +195,7 @@ expired = sorted(e['path'] for e in r['policy']['expired'])
 sys.exit(0 if (${3}) else 1)" "${WORK}/report-${1}.json" || fail "${1}: ${2}"
 }
 
-# --- S-0006/D-5: the facts --------------------------------------------------
+# --- Spec 0006 row 5: the facts --------------------------------------------------
 
 run facts 1 "${WORK}/full"
 check facts "the header" "r['schema'] == 'morze.crypto-capability.v1' and r['target'] == 't' and r['platform'] == 'linux/amd64'"
@@ -230,11 +230,11 @@ check facts "the JDK release file" \
 	"r['java'] == {'path': '/opt/java/openjdk/release', 'JAVA_VERSION': '25.0.5', 'IMPLEMENTOR': 'Eclipse Adoptium'}"
 echo "ok: the census reports each fact, and unknown where build info cannot be read"
 
-# --- S-0006/D-6: the policy -------------------------------------------------
+# --- Spec 0006 row 6: the policy -------------------------------------------------
 
 check facts "without exceptions, each binary with hybrid off is a violation" \
 	"violations == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-mlkem-off', '/usr/bin/go-old', '/usr/bin/go-sectionless'] and applied == []"
-grep -q 'FAIL: S-0006/D-6: t /usr/bin/go-mlkem-off' "${WORK}/facts.out" || fail "the violation is not printed"
+grep -q 'FAIL: Spec 0006 row 6: t /usr/bin/go-mlkem-off' "${WORK}/facts.out" || fail "the violation is not printed"
 
 exceptions "${WORK}/current.json" t:/usr/bin/go-mlkem-off:2999-12-31 t:/usr/bin/go-old:2999-12-31 \
 	t:/usr/bin/go-decoy:2999-12-31 t:/usr/bin/go-embeds:2999-12-31 t:/usr/bin/go-sectionless:2999-12-31
@@ -261,12 +261,12 @@ run stale 1 "${WORK}/clean" --exceptions "${WORK}/stale.json"
 check stale "an exception past its date is a violation even when nothing matches it" "violations == ['/usr/bin/gone']"
 echo "ok: hybrid off fails unless a current exception for the target names the binary"
 
-# --- S-0007/D-1: --warn-expired -----------------------------------------------
+# --- Spec 0007 row 1: --warn-expired -----------------------------------------------
 
 run warned 0 "${WORK}/full" --exceptions "${WORK}/expired.json" --warn-expired
 check warned "an exception past its date is recorded as expired, not a violation" \
 	"violations == [] and expired == ['/usr/bin/go-mlkem-off'] and applied == ['/usr/bin/go-decoy', '/usr/bin/go-embeds', '/usr/bin/go-old', '/usr/bin/go-sectionless']"
-grep -q 'WARN: S-0006/D-6: t /usr/bin/go-mlkem-off: its exception.s review date 2000-01-01 has passed' "${WORK}/warned.out" ||
+grep -q 'WARN: Spec 0006 row 6: t /usr/bin/go-mlkem-off: its exception.s review date 2000-01-01 has passed' "${WORK}/warned.out" ||
 	fail "the expired exception is not printed as WARN"
 run warned-unnamed 1 "${WORK}/full" --exceptions "${WORK}/other.json" --warn-expired
 check warned-unnamed "hybrid off with no exception still fails" \

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Resolve this image's curated variables, print what was decided, then hand off
-# to Caddy. See S-0001/D-15 (this image gains the summary) and the two-channel
+# to Caddy. See Spec 0001 row 15 (this image gains the summary) and the two-channel
 # contract in images/README.md.
 set -e
 
@@ -9,7 +9,7 @@ set -e
 
 # Curated variables: canonical name | legacy name | image default.
 #
-# The canonical spelling is `CADDY_<NAME>`, per S-0001/D-12. The legacy
+# The canonical spelling is `CADDY_<NAME>`, per Spec 0001 row 12. The legacy
 # column is the name this image published before that rule reached it; it still
 # works, and setting it is reported rather than silently honoured, because an
 # operator reading only the README would otherwise never learn the name they
@@ -34,7 +34,7 @@ CADDY_WAF_ENGINE||On
 CADDY_WAF_SKIP_PATHS||none
 "
 
-# Upstream's own name, set by caddy:*-alpine. S-0001/D-12 says upstream
+# Upstream's own name, set by caddy:*-alpine. Spec 0001 row 12 says upstream
 # names are never intercepted, so it must not be warned about -- the same trap
 # VALKEY_VERSION once sprang.
 UPSTREAM_NAMES="CADDY_VERSION"
@@ -96,7 +96,7 @@ while IFS='|' read -r canon legacy default; do
 	if [ -n "${legacy_value}" ]; then
 		# Both spellings set to different values: one of them would be
 		# discarded, and which one is not something an operator can predict
-		# from the README. Refuse naming both, as S-0001/D-14 does
+		# from the README. Refuse naming both, as Spec 0001 row 14 does
 		# for a curated name colliding with a passthrough key.
 		#
 		# The one case this cannot catch is a canonical value that equals the
@@ -134,7 +134,7 @@ done <<EOF
 ${CURATED}
 EOF
 
-# A misspelled CADDY_* name is caught here (S-0001/D-13). A misspelled
+# A misspelled CADDY_* name is caught here (Spec 0001 row 13). A misspelled
 # legacy name cannot be -- `EDGE_ADRESS` is indistinguishable from an unrelated
 # variable in the operator's environment, which is the concrete failure that
 # motivated the contract and the reason to migrate.
@@ -145,10 +145,10 @@ EOF
 envconf_warn_unknown CADDY "${known} ${UPSTREAM_NAMES}" \
 	"this image has no passthrough channel -- Caddy is configured by fragments under CADDY_CONFIG_DIR and CADDY_SERVERS_DIR"
 
-# This image has no passthrough channel (S-0001/D-12). The
+# This image has no passthrough channel (Spec 0001 row 12). The
 # helper skips `<PREFIX>_CONF__*` because for every other image those are the
 # passthrough channel, so without this an operator copying the postgres pattern
-# would get exactly the silence S-0001/D-13 exists to prevent.
+# would get exactly the silence Spec 0001 row 13 exists to prevent.
 awk 'BEGIN { for (k in ENVIRON) if (index(k, "CADDY_CONF__") == 1) print k }' |
 	while IFS= read -r name; do
 		envconf_warn "${name} is set, but this image has no CADDY_CONF__ passthrough channel. Caddy is configured by Caddyfile fragments -- see images/caddy/README.md."
@@ -249,7 +249,7 @@ glob_matches() {
 
 # Coraza skips an Include that matches no file, logs `empty glob result` as a
 # warning, and runs without those rules: that is how this image served with no
-# CRS at all (S-0001/D-24). overrides/ ships a placeholder, so the
+# CRS at all (Spec 0001 row 24). overrides/ ships a placeholder, so the
 # image's own block always matches.
 while IFS= read -r pattern; do
 	[ -n "${pattern}" ] || continue

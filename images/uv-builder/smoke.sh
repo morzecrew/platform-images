@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test for a build-stage image. See S-0001/D-11.
+# Smoke test for a build-stage image. See Spec 0001 row 11.
 #
 # A build stage is not smoked with a --help
 # equivalent: build-uv-app has no such flag -- it is a straight-line build

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test for the valkey image. See S-0001/D-20 and S-0001/D-11.
+# Smoke test for the valkey image. See Spec 0001 row 20 and Spec 0001 row 11.
 #
 # Half of these assert that the container *refuses to start*. That is the point
 # of the image: the two unsafe combinations lose data silently, so the test that
@@ -102,7 +102,7 @@ echo "maxmemory-policy: ${policy}"
 
 # CONFIG GET already worked above, which is the assertion: several client
 # libraries call it at connect time to warn about eviction, and disabling it
-# breaks them (S-0001/D-20).
+# breaks them (Spec 0001 row 20).
 echo "CONFIG GET: works"
 
 for cmd in FLUSHALL FLUSHDB KEYS; do
@@ -203,7 +203,7 @@ expect_refusal "persistence with an evicting policy" "contradict each other" \
 expect_refusal "persistence without an explicit policy" "explicitly" \
 	-e VALKEY_PERSISTENCE=rdb
 
-# --- 7. channel collision (S-0001/D-14) ------------------------------------
+# --- 7. channel collision (Spec 0001 row 14) ------------------------------------
 
 expect_refusal "curated and passthrough setting the same key" "both set it" \
 	-e VALKEY_MAXMEMORY_POLICY=noeviction -e VALKEY_CONF__maxmemory_policy=noeviction
@@ -263,7 +263,7 @@ wait_ready "${CTR}"
 	{ echo "FAIL: a mounted fragment did not reach the server"; exit 1; }
 echo "mounted fragment: applied"
 
-# Per directive, not one "included verbatim" line: S-0001/D-15
+# Per directive, not one "included verbatim" line: Spec 0001 row 15
 # requires real attribution from an image that assembles enumerable layers.
 case "$("${ENGINE}" logs "${CTR}" 2>&1)" in
 *"source=mounted"*"maxmemory-samples = 9"*) echo "mounted fragment: attributed per directive" ;;
@@ -281,7 +281,7 @@ echo "precedence: env beats mounted"
 
 # A fragment can enable persistence without going through VALKEY_PERSISTENCE.
 # The refusal is checked against the assembled config, so this is caught too --
-# otherwise S-0001/D-20 would hold only for the environment channel.
+# otherwise Spec 0001 row 20 would hold only for the environment channel.
 mkdir -p "${WORK}/bypass"
 printf 'appendonly yes\n' >"${WORK}/bypass/60-persist.conf"
 # The fragment sets appendonly with no policy anywhere, so the missing-policy
@@ -327,7 +327,7 @@ case "${peer}" in
 esac
 "${ENGINE}" rm -f "${CTR}" >/dev/null
 
-# --- 13. a typo'd curated name is warned about (S-0001/D-13) ---------------
+# --- 13. a typo'd curated name is warned about (Spec 0001 row 13) ---------------
 
 "${ENGINE}" rm -f "${CTR}" >/dev/null
 start "${CTR}" -e VALKEY_MAXMEMROY=100mb

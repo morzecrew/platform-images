@@ -33,7 +33,7 @@ variable "DESCRIPTIONS" {
     # measured: `:18.6-cron` advertised pgroonga it does not have and
     # `:18.6-pgvector` omitted the extension it exists for. The set each image
     # actually has is the `io.morze.postgres.extensions` label, generated from the
-    # build arg (S-0001/D-19), and images/postgres/README.md has the
+    # build arg (Spec 0001 row 19), and images/postgres/README.md has the
     # per-tag table for humans.
     "postgres"          = "PostgreSQL with allowlist-based config overrides via env; the installed extension set is in the io.morze.postgres.extensions label."
     "uv-builder"        = "uv-based Python build stage: sync, wheel, slim venv via build-uv-app."
@@ -67,7 +67,7 @@ variable "DESCRIPTIONS" {
 # attempt repoint a tag this file calls immutable.
 #
 # Neither tag is a substitute for the digest, which is the only true immutable
-# reference. See S-0001/D-4.
+# reference. See Spec 0001 row 4.
 function "tag" {
   params = [name, version]
   result = compact([
@@ -100,8 +100,8 @@ function "label" {
 # retroactively to already-published tags.
 #
 # These are UNSIGNED attestations: evidence about what the build did, not proof
-# (S-0001/D-5). The signed statement is a separate GitHub artifact attestation
-# on each promoted index, made by publish.yaml (S-0005).
+# (Spec 0001 row 5). The signed statement is a separate GitHub artifact attestation
+# on each promoted index, made by publish.yaml (Spec 0005).
 #
 # Must be the `attest` list form. The `provenance = "mode=max"` / `sbom = true`
 # shorthand is accepted without error by buildx 0.35 and then silently produces
@@ -152,7 +152,7 @@ target "caddy" {
   labels     = label("caddy", CADDY_VERSION)
 
   # The shared env-config helper reaches this build as a named context rather
-  # than a copy under images/caddy/ (S-0001/D-17).
+  # than a copy under images/caddy/ (Spec 0001 row 17).
   contexts = {
     shared = "./shared"
   }
@@ -174,7 +174,7 @@ variable "POSTGRES_VERSION" {
   default = "18.7"
 }
 
-# Three extension sets, three targets, one registry name (S-0001/D-19).
+# Three extension sets, three targets, one registry name (Spec 0001 row 19).
 # The unsuffixed tag keeps its published meaning -- cron + pgroonga -- so nobody
 # pinning `postgres:18.6` sees a change; variants take a suffix.
 #
@@ -188,7 +188,7 @@ variable "POSTGRES_VERSION" {
 # `inherits` merges args per key with the child's value winning, so a variant
 # declares only what it changes (measured on buildx 0.35).
 #
-# Ceiling is three including the default (S-0001/D-19), and this reaches it: each
+# Ceiling is three including the default (Spec 0001 row 19), and this reaches it: each
 # is a full --no-cache slot in the weekly rebuild, so a fourth request is the
 # prompt to ask whether the answer is no.
 target "postgres" {
@@ -264,7 +264,7 @@ target "uv-builder" {
 # The major is chosen against the Node release schedule, not by recency: 24 is
 # the Active LTS line (EOL 2028-04-30). A Renovate proposal moving this to a
 # Current-phase major is a downgrade in support, so it gets read rather than
-# merged -- see S-0001/D-21.
+# merged -- see Spec 0001 row 21.
 # renovate: datasource=docker depName=node extractVersion=^(?<version>\d+)-trixie$
 variable "BUILDER_NODE_VERSION" {
   default = "24"
@@ -304,7 +304,7 @@ target "valkey" {
   labels     = label("valkey", VALKEY_VERSION)
 
   # The shared env-config helper reaches this build as a named context rather
-  # than a copy under images/valkey/ (S-0001/D-17). Every image that
+  # than a copy under images/valkey/ (Spec 0001 row 17). Every image that
   # sources envconf.sh declares this line; an image that forgets it fails to
   # build rather than shipping a stale copy.
   contexts = {
@@ -338,7 +338,7 @@ target "rustfs" {
   labels     = label("rustfs", RUSTFS_VERSION)
 
   # The shared env-config helper, as a named context rather than a copy under
-  # images/rustfs/ (S-0001/D-17).
+  # images/rustfs/ (Spec 0001 row 17).
   contexts = {
     shared = "./shared"
   }
@@ -354,7 +354,7 @@ target "rustfs" {
 # produces /opt/venv and python-distroless executes it, on every platform. It
 # used to be two variables checked for matching major.minor, which still let
 # the builder float to a newer patch than the runtime; one variable makes the
-# pair the same build by construction (S-0001/D-22). A Renovate bump here
+# pair the same build by construction (Spec 0001 row 22). A Renovate bump here
 # moves both images, and python:<patch>-trixie exists before al3xos publishes
 # the same patch, so the distroless registry sets the pace.
 #
@@ -437,7 +437,7 @@ target "pgbouncer" {
   labels     = label("pgbouncer", pgbouncer_version(PGBOUNCER_VERSION))
 
   # The shared env-config helper reaches this build as a named context rather
-  # than a copy under images/pgbouncer/ (S-0001/D-17). Every image that
+  # than a copy under images/pgbouncer/ (Spec 0001 row 17). Every image that
   # sources envconf.sh declares this line; an image that forgets it fails to
   # build rather than shipping a stale copy.
   contexts = {
@@ -446,7 +446,7 @@ target "pgbouncer" {
 
   # The base image tag, passed under the name the Dockerfile gives it, so
   # .github/scripts/arg-defaults.sh compares the two and a Renovate bump that
-  # touches only one of them fails the build (S-0002/D-1).
+  # touches only one of them fails the build (Spec 0002 row 1).
   args = {
     PGBOUNCER_IMAGE_TAG = PGBOUNCER_VERSION
   }

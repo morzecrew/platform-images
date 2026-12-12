@@ -1,6 +1,6 @@
 name: Annual Image Review
 
-# S-0001/D-25: the annual review is opened by a scheduled workflow, not by a
+# Spec 0001 row 25: the annual review is opened by a scheduled workflow, not by a
 # calendar promise. A self-opening issue is the difference between a review
 # that happens and a calendar promise that does not, and that is the reason
 # this file exists.
@@ -127,7 +127,7 @@ jobs:
           [ -s plan.tsv ] || { echo "::error title=No targets::bake produced no tagged targets"; exit 1; }
           cat plan.tsv
 
-      # S-0001/D-25's consumer scan reads consuming repositories,
+      # Spec 0001 row 25's consumer scan reads consuming repositories,
       # NOT GHCR pull counts -- a scheduled CI job pulling an image is a pull
       # count, not a user. So this searches code, and there is deliberately no
       # call to the packages API anywhere in this file.
@@ -217,7 +217,7 @@ jobs:
                   return "⚠️ >100 hits, truncated — check by hand"
               return hits if hits else "**none found**"
 
-          print("Opened automatically (S-0001/D-25).\n")
+          print("Opened automatically (Spec 0001 row 25).\n")
           print("Two questions, and the second is easy to forget:\n")
           print("1. **Does a live project reference this image?** One whose only")
           print("   consumer is this repository -- a builder used by no downstream")
@@ -278,7 +278,7 @@ jobs:
           print("Steps 2-4 are one PR. Git history keeps the Dockerfile, so retirement")
           print("costs nothing irreversible -- which is the argument that makes it easy")
           print("to agree to.\n")
-          print("See [S-0001/D-25](../blob/main/.torve/specs/S-0001/decisions.yaml)")
+          print("See [Spec 0001 row 25](../blob/main/.telltale/specs/0001-standing-decisions/decisions.yaml)")
           print("and [images/README.md](../blob/main/images/README.md).")
           PY
           echo "--- issue body ---"

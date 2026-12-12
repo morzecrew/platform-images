@@ -1164,7 +1164,7 @@ ENGINE="${ENGINE}" bash "$(dirname "$0")/smoke-gateway.sh" "${IMAGE}"
 
 # --- 14. hybrid key exchange --------------------------------------------------
 
-# S-0008/D-3 and D-4, in a container of their own: a VLESS + TLS inbound for
+# Spec 0008 row 3 and row 4, in a container of their own: a VLESS + TLS inbound for
 # `xray tls ping`, and a VLESS + REALITY inbound with "show" on, whose target is
 # an OpenSSL 3.5 server offering X25519MLKEM768, reached through a chrome
 # client. postgres:18's OpenSSL, as the caddy and mihomo smoke tests use; the

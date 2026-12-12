@@ -6,7 +6,7 @@
 # now lives in the shared helper, so `postgres` and every later image refuse the
 # same keys, quote values the same way, and print the same summary.
 #
-# Nothing that worked before stops working (S-0001/D-13): PG_CONF__*,
+# Nothing that worked before stops working (Spec 0001 row 13): PG_CONF__*,
 # PG_CONF_ALLOWLIST_PATH and PG_CONF_STRICT_MODE all keep their meaning, and the
 # generated file is byte-identical. Three things did change, deliberately -- the
 # summary is new, refusal messages are worded by the helper rather than by this
@@ -23,13 +23,13 @@ CONF_D="/etc/postgresql/conf.d"
 BAKED_LIST="${CONF_D}/.baked-fragments"
 OVERRIDES_FILE="${CONF_D}/99-overrides.conf"
 
-# Published names, kept (S-0001/D-13). The helper reads PG_CONF_STRICT
+# Published names, kept (Spec 0001 row 13). The helper reads PG_CONF_STRICT
 # and PG_CONF_ALLOWLIST; this image published PG_CONF_STRICT_MODE and
 # PG_CONF_ALLOWLIST_PATH before the contract existed, and breaking a shipped
 # surface to gain a naming convention is not a trade worth making.
 #
 # Both spellings are accepted. Setting both to different values is refused
-# rather than resolved, by the rule S-0001/D-14 sets for any one setting
+# rather than resolved, by the rule Spec 0001 row 14 sets for any one setting
 # reachable two ways: an operator who sets both would otherwise get whichever
 # the code happens to read, and could not tell from the README which that is.
 alias_control() {
@@ -56,7 +56,7 @@ chown postgres:postgres "${CONF_D}"
 
 # The bash version ran `chown -R` here, which aborts the container when any
 # fragment is mounted read-only -- the natural way to mount one, and the layer
-# S-0001/D-15 requires every image to support:
+# Spec 0001 row 15 requires every image to support:
 #
 #   chown: changing ownership of '/etc/postgresql/conf.d/50-tuning.conf':
 #          Read-only file system
@@ -118,7 +118,7 @@ chmod 0644 "${OVERRIDES_FILE}"
 # alphabetically, then the overrides this script just wrote (which sorts last by
 # its 99- prefix, and is attributed to the environment rather than to the file).
 #
-# S-0001/D-15 requires full source= attribution from an image that generates its
+# Spec 0001 row 15 requires full source= attribution from an image that generates its
 # configuration from enumerable layers, and this is the image that motivated the
 # row. `caddy` prints env-or-default because it cannot do better; here every
 # value has a file behind it.
@@ -147,7 +147,7 @@ for f in "${CONF_D}"/*.conf; do
 	# it recorded**. A bind mount can replace a fragment at its own path --
 	# `-v ./mine.conf:/etc/postgresql/conf.d/12-cron.conf` -- and matching on
 	# the name alone reported the operator's own value back to them as
-	# `source=baked`, which is the one thing S-0001/D-15 exists to prevent.
+	# `source=baked`, which is the one thing Spec 0001 row 15 exists to prevent.
 	if is_baked_fragment "${f}" "${base}"; then
 		envconf_scan_pgconf "${f}" baked "${f}" >>"${SRCMAP}"
 	else
@@ -169,7 +169,7 @@ tr '\0' '\n' <"${COLLECTED}" |
 		printf '%s\0%s\0%s\0%s\0' "${key}" "${value}" env "PG_CONF__${key}" >>"${SRCMAP}"
 	done
 
-# S-0001/D-13. Upstream names are the ones the base image sets; PGDATA has no
+# Spec 0001 row 13. Upstream names are the ones the base image sets; PGDATA has no
 # underscore after the prefix and never matches.
 #
 # Before the summary, as `caddy` and `valkey` both do: an operator reading the

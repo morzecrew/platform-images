@@ -22,15 +22,14 @@ Everything is affected when:
 - REV is empty or unknown (a schedule, a dispatch, a first push);
 - the bake file does not print at REV;
 - a changed file is bake.yaml, this script, or the crypto census or its
-  exceptions, which every bake leg runs on its image (S-0006/D-7).
+  exceptions, which every bake leg runs on its image (Spec 0006 row 7).
 
 `--images-only` drops that last reason, for publish.yaml: the pull request's
 bake already ran those changes over every target, and an edit to the CI that
 leaves an image's inputs alone republishes nothing.
 
-A README.md or AGENTS.md is never a reason: they are documentation, and torve
-rewrites the AGENTS.md projections across many images at once. See
-S-0001/D-10.
+A README.md or AGENTS.md is never a reason: they are documentation. See
+Spec 0001 row 10.
 """
 
 import argparse

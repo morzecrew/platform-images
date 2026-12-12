@@ -56,7 +56,7 @@ carries it.
 Upstream's `go.mod` declares an old `go` line, and Go keeps that release's TLS defaults for the binary even
 when a newer toolchain builds it. Built as upstream ships it, acme-dns's HTTPS API and its ACME client offer
 no hybrid post-quantum key exchange (`tlsmlkem=0,tlssecpmlkem=0`), and its TLS 1.2 handshakes accept SHA-1
-signatures (`tlssha1=1`). The build reverses all three before compiling (S-0006/D-4):
+signatures (`tlssha1=1`). The build reverses all three before compiling (Spec 0006 row 4):
 
 ```sh
 go mod edit -godebug=tlsmlkem=1 -godebug=tlssecpmlkem=1 -godebug=tlssha1=0

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks affected-targets.py against a fixture repository: one commit as the
-# base, then one change per case on top of it. See S-0001/D-10.
+# base, then one change per case on top of it. See Spec 0001 row 10.
 #
 # Invoked as: test-affected-targets.sh
 set -euo pipefail
@@ -83,7 +83,7 @@ case_ "an AGENTS.md projection alone" '[]' 'echo y > images/a/AGENTS.md && echo 
 case_ "a file no target reads" '[]' 'echo y > notes.txt' --base "${BASE}"
 case_ "a new target" '["e"]' 'mkdir images/e && echo "FROM scratch" > images/e/Dockerfile && sed -i.bak "s/\"d\"\]/\"d\", \"e\"]/" docker-bake.hcl && rm docker-bake.hcl.bak && printf "target \"e\" {\n  context = \"./images/e\"\n}\n" >> docker-bake.hcl' --base "${BASE}"
 case_ "a build workflow" '["a", "b", "c", "d"]' 'echo y >> .github/workflows/bake.yaml' --base "${BASE}"
-# S-0006/D-7: every leg runs the census on its image, so an exception
+# Spec 0006 row 7: every leg runs the census on its image, so an exception
 # removed or a reader changed has to meet every image.
 case_ "a census exception" '["a", "b", "c", "d"]' 'mkdir -p .github/scripts && echo y > .github/scripts/crypto-exceptions.json' --base "${BASE}"
 # publish.yaml's plan: CI files are no reason, only an image's inputs are.

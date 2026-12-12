@@ -1,0 +1,96 @@
+# telltale: the graded decision rows of spec 0002. Written only by the telltale command
+# (telltale row add|grade|amend|decline, from the Claude Code plugin github.com/morzecrew/telltale);
+# never edit this file by hand. LOCKED: code that contradicts the row halts the builder, who
+# asks the owner. ASSUMED: depart if building proves it wrong, and log it. OPEN: decide, and log it.
+spec: 2
+decisions:
+- id: 1
+  grade: ASSUMED
+  text: |-
+    For every bake target named after its own directory under `images/`, each `ARG` default in its Dockerfile equals the value the bake passes for that argument. `.github/scripts/arg-defaults.sh` compares every such pair from `docker buildx bake --print` and exits non-zero naming each one that differs. The bake workflow runs it on every platform leg. A variant target over the same directory, such as `postgres-pgvector`, passes its own values on purpose and is not compared.
+
+    Consequence: a Renovate pull request that moves a bake variable and leaves the Dockerfile's copy behind goes red in CI, rather than leaving a `docker build` outside the bake on the old version.
+
+    Checked by `bash .github/scripts/arg-defaults.sh`.
+  paths:
+  - ".github/scripts/arg-defaults.sh"
+  - ".github/workflows/bake.yaml"
+- id: 2
+  grade: ASSUMED
+  text: |-
+    python-distroless is tagged with the minor of `DISTROLESS_PYTHON_VERSION` and with the exact patch, the minor first, as uv-builder is. Its labels keep naming the exact patch.
+
+    Consequence: a consumer pinning `python-distroless:3.14` gets the weekly rebuild again without an edit, and a consumer pinning the patch keeps it.
+  paths:
+  - docker-bake.hcl
+  - images/python-distroless/README.md
+- id: 3
+  grade: ASSUMED
+  text: |-
+    python-distroless's `deps` stage builds from `debian:${DEBIAN_VERSION}-slim`, the Debian release its runtime names, so the libraries and CA bundle it copies come from the same release as the runtime's glibc. Its smoke test imports `zlib`, `lzma` and `bz2` and round-trips data through each, beside the libmagic check it already makes.
+
+    Consequence: CPython's compression modules load the libraries of the release they were built against. `LD_LIBRARY_PATH=/usr/lib` no longer puts bookworm's `libz`, `liblzma` and `libbz2` ahead of the runtime's own.
+  paths:
+  - images/python-distroless/Dockerfile
+  - images/python-distroless/smoke.sh
+- id: 4
+  grade: ASSUMED
+  text: |-
+    `rustfs` is admitted by route 2 and recorded under "Admissions on record" in `images/README.md`. eis-backend and erp-backend both run `rustfs/rustfs:1.0.1`, and they have diverged on its health path and on where its logs go. MinIO, which the erp-standalone bundle and morze-crm-backend still name, no longer publishes an image.
+
+    Consequence: the projects that store objects have one image to land on, and MinIO's consumers have a destination when they move.
+  paths:
+  - images/README.md
+- id: 5
+  grade: ASSUMED
+  text: |-
+    `images/rustfs` builds `FROM rustfs/rustfs:${RUSTFS_VERSION}`, a Renovate-tracked bake variable starting at 1.0.1, and its tag is that version. Its entrypoint sources the shared helper, exports what it decides and then execs upstream's `/entrypoint.sh`, which keeps creating the data directories; the server runs as uid 10001, dropped to from root by Spec 0003 row 3 when the container starts as root. Upstream owns every `RUSTFS_*` name, so the curated keys are upstream names whose defaults the image changes: `RUSTFS_CONSOLE_ENABLE=false`, `RUSTFS_OBS_LOG_DIRECTORY` empty so the server logs to stdout, and `RUSTFS_ADDRESS=:9000`.
+
+    Consequence: nothing listens on the console port unless a consumer asks, and the server's log is in `docker logs`.
+  paths:
+  - images/rustfs/Dockerfile
+  - "images/rustfs/rootfs/**"
+- id: 6
+  grade: ASSUMED
+  text: |-
+    `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY` are required, each through its value or upstream's own `_FILE`. Startup aborts when either is missing, empty or upstream's built-in `rustfsadmin`. Upstream's refusal of a value and its file set together stands. `RUSTFS_ROOT_*` and `MINIO_ROOT_*` credentials are refused, and the secret never reaches the startup summary.
+
+    Consequence: a deployment cannot start on a default credential, and there is one place a credential comes from.
+  paths:
+  - "images/rustfs/rootfs/**"
+- id: 7
+  grade: ASSUMED
+  text: |-
+    `RUSTFS_CONF__<KEY>` exports `RUSTFS_<KEY>` once the key is on the image's allowlist. `VOLUMES`, the credential names and the unsafe switches (`TLS_KEYLOG`, `UNSAFE_BYPASS_DISK_CHECK`, `KMS_ALLOW_INSECURE_DEV_DEFAULTS`) are refused. The image creates no bucket, and its README gives `/health/ready` as the compose health check.
+
+    Consequence: a consumer can reach upstream's settings by name, and cannot reach the ones that move its data or weaken it.
+  paths:
+  - "images/rustfs/rootfs/**"
+  - images/rustfs/README.md
+- id: 8
+  grade: ASSUMED
+  text: |-
+    `pgbouncer` is admitted by route 2 and recorded under "Admissions on record" in `images/README.md`. eis-backend runs `edoburu/pgbouncer:v1.25.1-p0` and erp-backend `v1.26.0-p0`, with byte-identical environment blocks copied between them and into the erp-standalone bundle.
+
+    Consequence: the three blocks become one image's defaults, and the pool settings change in one place.
+  paths:
+  - images/README.md
+- id: 9
+  grade: ASSUMED
+  text: |-
+    `images/pgbouncer` takes PgBouncer from `edoburu/pgbouncer` at a Renovate-tracked bake tag, starting at v1.26.0-p0, and is tagged with PgBouncer's own version. Its own entrypoint writes `pgbouncer.ini` and a 0600 `userlist.txt` on every start, then execs `pgbouncer`, as uid 70 (Spec 0003 row 1 drops to it from root when the container starts as root). edoburu's script is not run. The prefix is `PGBOUNCER`, and the curated keys default to what every consumer set when the image was admitted, except the pool: `DB_HOST` and `DB_USER` required, `DB_PORT=5432`, `DB_NAME=*`, `DB_PASSWORD` required (with `_FILE`), `LISTEN_PORT=6432`, `AUTH_TYPE=scram-sha-256`, `POOL_MODE=transaction`, `MAX_CLIENT_CONN=1000`, `DEFAULT_POOL_SIZE=20` where the consumers set 30, `MAX_PREPARED_STATEMENTS=200`, and `ADMIN_USERS` and `STATS_USERS` defaulting to `DB_USER`. `AUTH_TYPE` refuses `trust` and `any`. `min_pool_size=5` and `reserve_pool_size=10` are baked. The image's version label is the version `pgbouncer --version` prints, and its smoke test compares the two.
+
+    Consequence: a changed environment takes effect on a restart, the password arrives through a file, and a moved upstream tag is caught by the smoke test rather than shipped.
+  paths:
+  - images/pgbouncer/Dockerfile
+  - "images/pgbouncer/rootfs/**"
+- id: 10
+  grade: ASSUMED
+  text: |-
+    `PGBOUNCER_CONF__<key>` writes `<key> = <value>` into the `[pgbouncer]` section once the key is on the image's allowlist, in PgBouncer's own spelling. `user`, `auth_file`, `auth_hba_file`, `logfile`, `pidfile` and `unix_socket_dir` are refused, as is a value that starts a new section or `%include`. The renderer is a new mode of `shared/rootfs/lib/envconf.sh` beside `valkeyconf` and `pgconf`, covered by the helper's own suite. The README gives `pg_isready -h 127.0.0.1 -p 6432` as the health check and says it proves PgBouncer answers, not that Postgres does.
+
+    Consequence: a consumer reaches PgBouncer's settings by name, and nothing in the environment can rewrite the files PgBouncer reads its users from.
+  paths:
+  - shared/rootfs/lib/envconf.sh
+  - "shared/test/**"
+  - images/pgbouncer/README.md

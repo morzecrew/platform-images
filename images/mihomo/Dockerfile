@@ -51,7 +51,7 @@ FROM gcr.io/distroless/static-debian13:nonroot
 # over remotely. GODEBUG sets only the default: mihomo's inbound-mptcp: true
 # still turns it on for its listeners, so leave that off on such a kernel.
 #
-# No TLS key here (S-0006/D-10, as amended): mihomo's handshakes run through
+# No TLS key here (Spec 0006 row 10, as amended): mihomo's handshakes run through
 # metacubex/tls, its fork of crypto/tls, which offers the three hybrid ML-KEM
 # groups by default and reads no GODEBUG. The build info's tlsmlkem=0 reaches
 # only crypto/tls, which mihomo's own code uses for no handshake.

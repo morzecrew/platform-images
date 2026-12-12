@@ -11,7 +11,7 @@ FROM rustfs/rustfs:${RUSTFS_VERSION}
 # From the `shared` named context declared in docker-bake.hcl, not a copy in
 # this directory: a target that does not declare the context cannot reference
 # it, so the failure is a build error rather than a stale duplicate drifting
-# out of sync (S-0001/D-17).
+# out of sync (Spec 0001 row 17).
 #
 # Modes are set by `--chmod` rather than by a following `RUN chmod`: the base
 # image sets `USER rustfs` (uid 10001), so a `RUN` step is not root and cannot
@@ -23,7 +23,7 @@ COPY --chmod=0644 --from=shared rootfs/lib/envconf.sh /usr/local/lib/envconf.sh
 
 USER root
 
-# The entrypoint's drop to uid 10001 is `setpriv --reuid=...` (S-0003/D-3). The
+# The entrypoint's drop to uid 10001 is `setpriv --reuid=...` (Spec 0003 row 3). The
 # base image's setpriv is BusyBox's, which takes only the capability options and
 # rejects `--reuid`; Alpine ships util-linux's binary in this package, which
 # installs /bin/setpriv over the busybox applet.
@@ -61,7 +61,7 @@ CMD []
 # The container starts as root so its entrypoint can read a credential file
 # owned by any uid, whatever mode it carries. The entrypoint drops to `rustfs`
 # (uid 10001) with `setpriv` before upstream's own script runs, so the server
-# is never root (S-0003/D-3); started with any other uid it runs as that uid
+# is never root (Spec 0003 row 3); started with any other uid it runs as that uid
 # throughout, as before.
 #
 # hadolint ignore=DL3002

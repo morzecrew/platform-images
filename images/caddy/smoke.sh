@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test: does this image actually serve, and does it say what it decided?
-# See S-0001/D-11 and D-15, D-14, D-13 (the summary, the two spellings, typos).
+# See Spec 0001 row 11 and row 15, row 14, row 13 (the summary, the two spellings, typos).
 set -euo pipefail
 IMAGE="${1:?usage: smoke.sh <image-ref>}"
 ENGINE="${ENGINE:-podman}"
@@ -112,7 +112,7 @@ for var in "${CURATED[@]}"; do
 done
 echo "summary: one row for each of ${#CURATED[@]} curated variables"
 
-# S-0001/D-15: the whole summary appears before the server's first log line.
+# Spec 0001 row 15: the whole summary appears before the server's first log line.
 # Caddy logs JSON; the summary is plain text on stderr.
 last_summary=$(grep -n '^\[envconf\]' <<<"${logs}" | tail -1 | cut -d: -f1)
 # -m1, not `| head -1`: under pipefail, grep killed by SIGPIPE once its output
@@ -208,7 +208,7 @@ expect_in "newline refusal names the variable" "$(cat "${REFUSE_OUT}")" \
 	"CADDY_EDGE_ADDRESS contains a newline"
 echo "refused: a value containing a newline"
 
-# --- 6. a typo is not silence (S-0001/D-13) --------------------------------
+# --- 6. a typo is not silence (Spec 0001 row 13) --------------------------------
 
 start 18080:8080 -e CADDY_EDGE_ADRESS=:9999 -e CADDY_CONF__loglevel=debug
 wait_health "http://127.0.0.1:18080/__platform_healthz"
@@ -227,7 +227,7 @@ expect_in "passthrough attempt warned" "${logs}" "no CADDY_CONF__ passthrough ch
 # Upstream owns CADDY_VERSION and sets it in the base image. Warning about it
 # would fire on every start, which is how an ignore list stops being read.
 expect_not_in "upstream name not warned" "${logs}" "CADDY_VERSION is set but"
-echo "S-0001/D-13: typos warn, upstream names do not"
+echo "Spec 0001 row 13: typos warn, upstream names do not"
 
 # --- 7. an emptied variable falls back to the image default ----------------
 
@@ -544,7 +544,7 @@ echo "capabilities: it serves as root with every capability dropped and no new p
 	{ echo "FAIL: /etc/caddy/Caddyfile is not as caddy fmt writes it"; exit 1; }
 echo "format: the baked Caddyfile is as caddy fmt writes it"
 
-# --- 18. HTTPS negotiates hybrid key exchange by default (S-0006/D-8) ---------
+# --- 18. HTTPS negotiates hybrid key exchange by default (Spec 0006 row 8) ---------
 
 # Caddy sets its own curve list, so its Go version alone does not say what it
 # offers: a handshake does. The image has no openssl, so the certificate and

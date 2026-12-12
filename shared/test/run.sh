@@ -142,7 +142,7 @@ out=$(VALKEY_CONF__max=1 run "a prefix of an allowed key is not allowed" 1 \
 	'envconf_collect VALKEY')
 expect_contains "  ...names the variable" "${out}" "VALKEY_CONF__max"
 
-# --- value safety (S-0001/D-14) -------------------------------------------
+# --- value safety (Spec 0001 row 14) -------------------------------------------
 
 out=$(VALKEY_CONF__loglevel="a	b" run "a tab survives collection" 0 \
 	'envconf_collect VALKEY | tr "\0" "|"')
@@ -218,7 +218,7 @@ else
 	echo "       covered against busybox ash by images/valkey/smoke.sh" >&2
 fi
 
-# --- channel collision (S-0001/D-14) --------------------------------------
+# --- channel collision (Spec 0001 row 14) --------------------------------------
 
 out=$(VALKEY_CONF__maxmemory_policy=noeviction \
 	run "passthrough colliding with a curated key aborts" 1 \
@@ -237,7 +237,7 @@ out=$(VALKEY_CONF__loglevel=a VALKEY_CONF__databases=1 VALKEY_CONF__timeout=2 \
 	run "collect emits keys in sorted order" 0 'envconf_collect VALKEY | tr "\0" "|"')
 expect_equals "  ...deterministic" "${out}" "databases|1|loglevel|a|timeout|2|"
 
-# --- unknown curated names (S-0001/D-13) ----------------------------------
+# --- unknown curated names (Spec 0001 row 13) ----------------------------------
 
 out=$(VALKEY_MAXMEMROY=1 run "a typo'd curated name warns" 0 \
 	'envconf_warn_unknown VALKEY "VALKEY_MAXMEMORY"')
@@ -254,7 +254,7 @@ out=$(VALKEY_CONF_STRICT=fail VALKEY_CONF_ALLOWLIST=/x VALKEY_CONF__loglevel=a \
 	'envconf_warn_unknown VALKEY "VALKEY_MAXMEMORY"')
 expect_equals "  ...silent" "${out}" ""
 
-# A name the base image sets is not the operator's doing, and S-0001/D-12 says
+# A name the base image sets is not the operator's doing, and Spec 0001 row 12 says
 # upstream names are never intercepted -- so the caller lists them too and they
 # must not warn. Left out, this fires on every start of the real image.
 out=$(VALKEY_VERSION=9.0.5 run "an upstream-defined name does not warn" 0 \
@@ -298,7 +298,7 @@ run "keyvalue refuses, it has no consumer yet" 1 \
 run "an unknown format refuses" 1 \
 	'printf "a\000b\000" | envconf_render nonsense' >/dev/null
 
-# --- secrets (S-0001/D-16) ------------------------------------------------
+# --- secrets (Spec 0001 row 16) ------------------------------------------------
 
 printf 'from-file' >"${TMP}/secret"
 printf 'with-newline\n' >"${TMP}/secret-nl"
@@ -661,7 +661,7 @@ expect_contains "  ...two rows" "${out}" "2"
 
 # --- newline refusal outside envconf_collect -------------------------------
 
-# S-0001/D-14 for images that never call envconf_collect. `caddy` substitutes
+# Spec 0001 row 14 for images that never call envconf_collect. `caddy` substitutes
 # values into a Caddyfile, where a newline is a second directive rather than a
 # corrupt record.
 out=$(run "a newline-bearing value is refused by name" 1 \
