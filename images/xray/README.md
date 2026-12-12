@@ -690,12 +690,16 @@ A dotdash server whose group shares a signing key serves each device's
 config in an envelope:
 
 ```json
-{"dotdash_subscription": 1, "issued": 1700000000, "body": {"outbounds": []}, "sig": "<base64>"}
+{"dotdash_subscription": 1, "issued": 1700000000, "body": {"outbounds": []}, "key": "<base64>", "sig": "<base64>"}
 ```
 
-`sig` is an Ed25519 signature over `dotdash-subscription-v1`, the token (the
+The signature is hybrid: `sig` is an Ed25519 signature followed by an
+ML-DSA-65 (FIPS 204) one, both over `dotdash-subscription-v1`, the token (the
 URL's last path segment, 32 hex characters, without `.json`) and `issued`
 (unix seconds), a line each, followed by `body`'s bytes exactly as served.
+`key` is the two public keys, Ed25519's first. Both signatures must verify,
+so a config can't be forged while either scheme holds, a quantum computer
+included. The pin is the SHA-256 of `key`, in base64: 44 characters.
 The token stops one device's config from being served to another; `issued`
 stops an older one from coming back. A client that pins the key
 (`XRAY_SUBSCRIPTION_PIN`) refuses a config that is unsigned, signed by
@@ -709,8 +713,9 @@ key to the clients, switch the servers to it, then drop the old one.
 
 `xray-entrypoint subscription-sign <key file> <token> <issued>` reads a
 config on stdin and prints its envelope; `xray-entrypoint subscription-pin
-<key file>` prints the key's pin. The key file holds an Ed25519 seed, 64 hex
-characters, and is read from the file, so it never reaches a command line.
+<key file>` prints the key's pin. The key file holds 32 random bytes as 64
+hex characters (`openssl rand -hex 32`), from which HKDF-SHA256 makes each
+scheme's key. It is read from the file, so it never reaches a command line.
 
 ```sh
 docker run --rm -v ./secrets/subscription_signing_key:/run/secrets/subscription_signing_key:ro \
@@ -1512,7 +1517,7 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_UPSTREAM_PIN` | unset | Names of upstreams lines, separated by commas, each moved to the front of its groups. |
 | `XRAY_SUBSCRIPTION_INTERVAL` | `1h` | How often a [subscription](#a-subscriptions-outbounds) is fetched again. A Go duration, 1s or more. |
 | `XRAY_SUBSCRIPTION_PROXY` | unset | A `socks5://`, `socks5h://` or `http://` inbound of this Xray a subscription, and pinned geodata, is fetched through, directly when that gets no body (a subscription refused for what it holds is not fetched again directly). No login. Unset means directly. |
-| `XRAY_SUBSCRIPTION_PIN` | unset | Ed25519 public keys in base64, separated by spaces, commas or newlines: a [subscription](#a-signed-subscription) is taken only signed by one of them. Unset means none is checked. |
+| `XRAY_SUBSCRIPTION_PIN` | unset | Pins as `subscription-pin` prints them, separated by spaces, commas or newlines: a [subscription](#a-signed-subscription) is taken only signed by one of their keys. Unset means none is checked. |
 | `XRAY_SUBSCRIPTION_CACHE` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where each subscription's last accepted outbounds are kept, for a start while its URL is unreachable, such as `/var/lib/xray` with a volume on it: the image's is empty and 65532's, so a new volume there is writable. Unset means none. |
 | `XRAY_GEOIP` | unset | `<url> <sha256>`: a [`geoip.dat`](#geodata-from-a-url) fetched in place of the image's. |
 | `XRAY_GEOSITE` | unset | `<url> <sha256>`: a [`geosite.dat`](#geodata-from-a-url) fetched in place of the image's. |

@@ -9,7 +9,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -417,7 +416,7 @@ func writeCaches() {
 type subSettings struct {
 	interval time.Duration
 	proxy    *url.URL // nil: fetched directly
-	pins     []ed25519.PublicKey
+	pins     [][]byte
 }
 
 func subscriptionSettings() (subSettings, error) {

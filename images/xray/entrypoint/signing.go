@@ -1,15 +1,23 @@
 package main
 
 // Signed subscriptions. A dotdash server signs each device's Xray config with
-// an Ed25519 key its group's servers share (subscription-sign), and a client
-// that pins the public key (XRAY_SUBSCRIPTION_PIN) takes only a config signed
-// for the token in its own URL, issued no earlier than the last one it took.
-// Whoever serves the body, a relay or a CDN, can then neither change it, nor
-// swap in another device's, nor bring back an older one.
+// a key its group's servers share (subscription-sign), and a client that pins
+// it (XRAY_SUBSCRIPTION_PIN) takes only a config signed for the token in its
+// own URL, issued no earlier than the last one it took. Whoever serves the
+// body, a relay or a CDN, can then neither change it, nor swap in another
+// device's, nor bring back an older one.
+//
+// The signature is hybrid, Ed25519 and ML-DSA-65 (FIPS 204), and both must
+// verify: a config stays unforgeable while either scheme holds, against a
+// quantum computer too. The pin is the SHA-256 of the two public keys, which
+// each envelope carries, so it stays 44 characters.
 
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/mldsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +29,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -33,18 +42,26 @@ import (
 const sigContext = "dotdash-subscription-v1"
 
 // The envelope a signing server serves in place of the bare config. Body is
-// kept as its bytes, the ones the signature covers.
+// kept as its bytes, the ones the signature covers. Key is the Ed25519 public
+// key then the ML-DSA-65 one, Sig the Ed25519 signature then the ML-DSA-65
+// one, each in base64.
 type envelope struct {
 	Version *int            `json:"dotdash_subscription"`
 	Issued  int64           `json:"issued"`
 	Body    json.RawMessage `json:"body"`
+	Key     string          `json:"key"`
 	Sig     string          `json:"sig"`
 }
 
-// The keys in XRAY_SUBSCRIPTION_PIN, set by start. None: a config is taken
-// unsigned, or out of its envelope unchecked, so servers can sign before
-// their clients pin.
-var subPins []ed25519.PublicKey
+const (
+	keySize = ed25519.PublicKeySize + mldsa.MLDSA65PublicKeySize
+	sigSize = ed25519.SignatureSize + mldsa.MLDSA65SignatureSize
+)
+
+// The pins in XRAY_SUBSCRIPTION_PIN, each the SHA-256 of an envelope's key,
+// set by start. None: a config is taken unsigned, or out of its envelope
+// unchecked, so servers can sign before their clients pin.
+var subPins [][]byte
 
 // When the config each subscription runs on was issued, by the path of the
 // file naming its URLs: a pinned client takes none issued earlier. Kept
@@ -59,28 +76,59 @@ func signedBytes(token string, issued int64, body []byte) []byte {
 	return append([]byte(fmt.Sprintf("%s\n%s\n%d\n", sigContext, token, issued)), body...)
 }
 
-// signingKey reads the group's signing key, an Ed25519 seed as 64 hex
-// characters. Its errors never show what the file holds.
-func signingKey(file string) (ed25519.PrivateKey, error) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return nil, fmt.Errorf("could not be read (%v)", envconf.Cause(err))
-	}
-	seed, err := hex.DecodeString(strings.TrimSpace(string(b)))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errors.New("does not hold an Ed25519 seed: 64 hex characters")
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
+// signer is the two keys the group's secret makes.
+type signer struct {
+	ed ed25519.PrivateKey
+	ml *mldsa.PrivateKey
 }
 
-// subscriptionPin is the public half of the signing key, the value a client
-// pins, in base64.
+// signingKey reads the group's signing key, 32 random bytes as 64 hex
+// characters, and makes each scheme's key from its own HKDF output, so
+// neither sees the other's seed. Its errors never show what the file holds.
+func signingKey(file string) (signer, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return signer{}, fmt.Errorf("could not be read (%v)", envconf.Cause(err))
+	}
+	secret, err := hex.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(secret) != 32 {
+		return signer{}, errors.New("does not hold a signing key: 64 hex characters")
+	}
+	edSeed, err := hkdf.Key(sha256.New, secret, nil, sigContext+" ed25519", ed25519.SeedSize)
+	if err != nil {
+		return signer{}, err
+	}
+	mlSeed, err := hkdf.Key(sha256.New, secret, nil, sigContext+" ml-dsa-65", mldsa.PrivateKeySize)
+	if err != nil {
+		return signer{}, err
+	}
+	ml, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), mlSeed)
+	return signer{ed25519.NewKeyFromSeed(edSeed), ml}, err
+}
+
+// public is what an envelope carries as its key.
+func (s signer) public() []byte {
+	return append(slices.Clone(s.ed.Public().(ed25519.PublicKey)), s.ml.PublicKey().Bytes()...)
+}
+
+func (s signer) sign(msg []byte) ([]byte, error) {
+	ml, err := s.ml.Sign(nil, msg, &mldsa.Options{})
+	return append(ed25519.Sign(s.ed, msg), ml...), err
+}
+
+// pinOf is the pin of an envelope's key, in base64.
+func pinOf(key []byte) string {
+	h := sha256.Sum256(key)
+	return base64.StdEncoding.EncodeToString(h[:])
+}
+
+// subscriptionPin is the value a client pins for the signing key.
 func subscriptionPin(file string) (string, error) {
 	k, err := signingKey(file)
 	if err != nil {
 		return "", err
 	}
-	return base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey)), nil
+	return pinOf(k.public()), nil
 }
 
 // signCmd: subscription-sign <key file> <token> <issued>, the envelope of the
@@ -115,20 +163,24 @@ func signCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "FATAL: the config on stdin is not JSON of at most %d bytes\n", subMax)
 		return envconf.ExConfig
 	}
-	sig := ed25519.Sign(key, signedBytes(args[1], issued, body))
-	fmt.Fprintf(stdout, "{\"dotdash_subscription\": 1, \"issued\": %d, \"body\": %s, \"sig\": \"%s\"}\n",
-		issued, body, base64.StdEncoding.EncodeToString(sig))
+	sig, err := key.sign(signedBytes(args[1], issued, body))
+	if err != nil {
+		fmt.Fprintf(stderr, "FATAL: signing failed (%v)\n", err)
+		return envconf.ExConfig
+	}
+	fmt.Fprintf(stdout, "{\"dotdash_subscription\": 1, \"issued\": %d, \"body\": %s, \"key\": \"%s\", \"sig\": \"%s\"}\n",
+		issued, body, base64.StdEncoding.EncodeToString(key.public()), base64.StdEncoding.EncodeToString(sig))
 	return 0
 }
 
-// parsePins reads XRAY_SUBSCRIPTION_PIN: base64 Ed25519 public keys,
-// separated by spaces, commas or newlines. A key is named by its place.
-func parsePins(s string) ([]ed25519.PublicKey, error) {
-	var out []ed25519.PublicKey
+// parsePins reads XRAY_SUBSCRIPTION_PIN: pins as subscription-pin prints
+// them, separated by spaces, commas or newlines. A pin is named by its place.
+func parsePins(s string) ([][]byte, error) {
+	var out [][]byte
 	for i, f := range strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) {
 		b, err := base64.StdEncoding.DecodeString(f)
-		if err != nil || len(b) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("XRAY_SUBSCRIPTION_PIN: key %d is not an Ed25519 public key in base64, 44 characters", i+1)
+		if err != nil || len(b) != sha256.Size {
+			return nil, fmt.Errorf("XRAY_SUBSCRIPTION_PIN: pin %d is not one subscription-pin prints, 44 base64 characters", i+1)
 		}
 		out = append(out, b)
 	}
@@ -166,15 +218,31 @@ func unwrap(u string, b []byte) ([]byte, int64, error) {
 	if len(subPins) == 0 {
 		return e.Body, 0, nil
 	}
-	sig, err := base64.StdEncoding.DecodeString(e.Sig)
-	if t := urlToken(u); err == nil && t != "" && len(e.Body) > 0 {
-		for _, k := range subPins {
-			if ed25519.Verify(k, signedBytes(t, e.Issued, e.Body), sig) {
-				return e.Body, e.Issued, nil
-			}
-		}
+	if !verified(urlToken(u), e) {
+		return nil, 0, errors.New("serves a config whose signature is not from a key in XRAY_SUBSCRIPTION_PIN for this URL's token")
 	}
-	return nil, 0, errors.New("serves a config whose signature is not from a key in XRAY_SUBSCRIPTION_PIN for this URL's token")
+	return e.Body, e.Issued, nil
+}
+
+// verified: e carries a pinned key, and both its signatures over token and
+// issued and its body verify under it.
+func verified(token string, e envelope) bool {
+	key, err := base64.StdEncoding.DecodeString(e.Key)
+	if err != nil || len(key) != keySize || token == "" || len(e.Body) == 0 {
+		return false
+	}
+	h := sha256.Sum256(key)
+	if !slices.ContainsFunc(subPins, func(p []byte) bool { return bytes.Equal(p, h[:]) }) {
+		return false
+	}
+	sig, err := base64.StdEncoding.DecodeString(e.Sig)
+	if err != nil || len(sig) != sigSize {
+		return false
+	}
+	ml, err := mldsa.NewPublicKey(mldsa.MLDSA65(), key[ed25519.PublicKeySize:])
+	msg := signedBytes(token, e.Issued, e.Body)
+	return err == nil && ed25519.Verify(key[:ed25519.PublicKeySize], msg, sig[:ed25519.SignatureSize]) &&
+		mldsa.Verify(ml, msg, sig[ed25519.SignatureSize:], &mldsa.Options{}) == nil
 }
 
 // issuedFile is where the cache keeps when name's config was issued.

@@ -56,10 +56,23 @@ func TestSignedSubscriptions(t *testing.T) {
 	tampered := strings.Replace(env, `"vless"`, `"freedom"`, 1)
 	future := strings.Replace(env, `"issued": 1700000000`, `"issued": 1800000000`, 1)
 	v2 := strings.Replace(env, `"dotdash_subscription": 1`, `"dotdash_subscription": 2`, 1)
-	_, otherPin := func() (string, string) {
-		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
-		return "", base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey))
-	}()
+	otherFile := write(t, filepath.Join(t.TempDir(), "other"), strings.Repeat("07", 32), 0o600)
+	otherKey, err := signingKey(otherFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPin := pinOf(otherKey.public())
+	if len(pin) != 44 || pin == otherPin {
+		t.Fatalf("pins: %q %q", pin, otherPin)
+	}
+	// Each half of the signature broken alone, and another key in its place.
+	broken := func(at int) string {
+		sig, _ := base64.StdEncoding.DecodeString(e.Sig)
+		sig[at] ^= 1
+		return strings.Replace(env, e.Sig, base64.StdEncoding.EncodeToString(sig), 1)
+	}
+	brokenEd, brokenML := broken(3), broken(ed25519.SignatureSize+3)
+	otherEnv := strings.Replace(env, e.Key, base64.StdEncoding.EncodeToString(otherKey.public()), 1)
 
 	// No pin: a bare config as it is, an envelope unwrapped unchecked.
 	for _, c := range []struct{ name, served string }{{"bare", sigBody}, {"signed", env}, {"tampered", tampered}} {
@@ -80,6 +93,9 @@ func TestSignedSubscriptions(t *testing.T) {
 		{"bare", u, sigBody, "not signed, and XRAY_SUBSCRIPTION_PIN is set"},
 		{"a changed body", u, tampered, "signature is not from a key in XRAY_SUBSCRIPTION_PIN"},
 		{"a changed issued", u, future, "signature is not from a key"},
+		{"its Ed25519 signature broken", u, brokenEd, "signature is not from a key"},
+		{"its ML-DSA signature broken", u, brokenML, "signature is not from a key"},
+		{"another key's, pinned, over this one's signature", u, otherEnv, "signature is not from a key"},
 		{"another device's", other, env, "signature is not from a key"},
 		{"no token in the URL", "https://sub.example.net/sub", env, "signature is not from a key"},
 		{"version 2", u, v2, "version 2, which this image does not read"},
@@ -157,7 +173,7 @@ func TestSubscriptionSignRefusals(t *testing.T) {
 		{"a key in place of its path", []string{sigSeed, sigToken, "1"}, "{}", "not shown in case it is the key itself"},
 		{"a token that is not one", []string{good, "xyz", "1"}, "{}", "not 32 lowercase hex"},
 		{"issued not a number", []string{good, sigToken, "soon"}, "{}", "seconds since 1970"},
-		{"a key that is not a seed", []string{short, sigToken, "1"}, "{}", "does not hold an Ed25519 seed"},
+		{"a key that is not one", []string{short, sigToken, "1"}, "{}", "does not hold a signing key"},
 		{"a body that is not JSON", []string{good, sigToken, "1"}, "{", "not JSON"},
 	} {
 		var out, errOut bytes.Buffer
@@ -167,7 +183,7 @@ func TestSubscriptionSignRefusals(t *testing.T) {
 			t.Errorf("%s: %d %q", c.name, rc, errOut.String())
 		}
 	}
-	if _, err := parsePins("AAAA"); err == nil || !strings.Contains(err.Error(), "key 1 is not an Ed25519 public key") {
+	if _, err := parsePins("AAAA"); err == nil || !strings.Contains(err.Error(), "pin 1 is not one subscription-pin prints") {
 		t.Errorf("a short pin: %v", err)
 	}
 }
