@@ -369,9 +369,15 @@ func TestHostZone(t *testing.T) {
 			t.Errorf("%s: %q, %v, %v; want %q", c.name, name, loc, err, c.want)
 		}
 	}
-	// A link out of the host's zoneinfo, as unmounted: unknown, and why.
-	_, _, err := hostZone(hostRoot(t, nil, map[string]string{"etc/localtime": "/nix/store/tzdata/Europe/Riga"}))
-	if err == nil || err.Error() != "/nix/store/tzdata/Europe/Riga: no such file or directory" {
+	// A link that leads where the root does not reach, as NixOS's into
+	// /nix/store under a container's mounts: the zone it names, by the
+	// image's tzdata; one that names no zone either: unknown, and why.
+	name, loc, err := hostZone(hostRoot(t, nil, map[string]string{"etc/localtime": "/etc/zoneinfo/Europe/Riga"}))
+	if err != nil || name != "Europe/Riga" || loc == nil || loc.String() != "Europe/Riga" {
+		t.Errorf("a link out of reach naming a zone: %q, %v, %v", name, loc, err)
+	}
+	_, _, err = hostZone(hostRoot(t, nil, map[string]string{"etc/localtime": "/nix/store/tzdata/localtime"}))
+	if err == nil || err.Error() != "/nix/store/tzdata/localtime: no such file or directory" {
 		t.Errorf("a link to nothing: %v", err)
 	}
 }

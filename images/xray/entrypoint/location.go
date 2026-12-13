@@ -306,20 +306,30 @@ func hostInfo(root string) hostReport {
 
 // hostZone reads the rules of root's /etc/localtime, and names them by the
 // link's target under zoneinfo/, or, for a plain file, by the file under
-// /usr/share/zoneinfo with the same bytes. Unnamed is not an error.
+// /usr/share/zoneinfo with the same bytes. Unnamed is not an error. A link
+// that names a zone but leads where root does not reach, such as NixOS's
+// into /nix/store, takes that zone's rules from this image's tzdata.
 func hostZone(root string) (string, *time.Location, error) {
 	p, target, err := underRoot(root, "/etc/localtime")
-	if err != nil {
-		return "", nil, err
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return "", nil, fmt.Errorf("/etc/localtime: %w", unwrapPath(err))
-	}
 	name := ""
 	if i := strings.LastIndex(target, "zoneinfo/"); i >= 0 && zoneName.MatchString(target[i+9:]) {
 		name = target[i+9:]
-	} else {
+	}
+	var b []byte
+	if err == nil {
+		if b, err = os.ReadFile(p); err != nil {
+			err = fmt.Errorf("/etc/localtime: %w", unwrapPath(err))
+		}
+	}
+	if err != nil {
+		if name != "" && target != "" {
+			if loc, lerr := time.LoadLocation(name); lerr == nil {
+				return name, loc, nil
+			}
+		}
+		return "", nil, err
+	}
+	if name == "" {
 		name = sameBytes(filepath.Join(root, "usr/share/zoneinfo"), b)
 	}
 	loc, err := time.LoadLocationFromTZData(name, b)
@@ -330,7 +340,8 @@ func hostZone(root string) (string, *time.Location, error) {
 }
 
 // underRoot follows path's links as the host would, its / at root, and
-// gives the file it ends at, here, and the first link's target.
+// gives the file it ends at, here, and the first link's target, which an
+// error keeps.
 // ponytail: only the last element's links are followed under root; a link
 // higher up, such as /etc itself, is followed by the kernel from this
 // process's /, which is the host's natively and wrong only in a container.
@@ -340,14 +351,14 @@ func underRoot(root, path string) (string, string, error) {
 		p := filepath.Join(root, path)
 		fi, err := os.Lstat(p)
 		if err != nil {
-			return "", "", fmt.Errorf("%s: %w", path, unwrapPath(err))
+			return "", first, fmt.Errorf("%s: %w", path, unwrapPath(err))
 		}
 		if fi.Mode()&fs.ModeSymlink == 0 {
 			return p, first, nil
 		}
 		t, err := os.Readlink(p)
 		if err != nil {
-			return "", "", fmt.Errorf("%s: %w", path, unwrapPath(err))
+			return "", first, fmt.Errorf("%s: %w", path, unwrapPath(err))
 		}
 		if first == "" {
 			first = t
@@ -357,7 +368,7 @@ func underRoot(root, path string) (string, string, error) {
 		}
 		path = t
 	}
-	return "", "", fmt.Errorf("%s: too many links", path)
+	return "", first, fmt.Errorf("%s: too many links", path)
 }
 
 // unwrapPath drops a path error's path, which here is under root, not the

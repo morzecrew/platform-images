@@ -1456,7 +1456,9 @@ Changed          nothing
 - **The host's timezone** is `/etc/localtime`'s rules, under
   `XRAY_HOST_ROOT`. Its name is the link's target under `zoneinfo/`, or, for
   a plain file, the file under `/usr/share/zoneinfo` with the same bytes;
-  without either, it is unnamed and still compared. In a container, mount
+  without either, it is unnamed and still compared. A link that names a zone
+  but leads out of reach, as NixOS's into `/nix/store` from a container,
+  takes that zone's rules from the image's tzdata. In a container, mount
   the host's `/etc` and `/usr/share` read-only under one directory, such as
   `/host`, and set `XRAY_HOST_ROOT` to it.
 - **The locale** is reported, not compared. On Linux it is `LANG` from
