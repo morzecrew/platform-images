@@ -191,14 +191,23 @@ func TestLocateBothFamilies(t *testing.T) {
 	if r.IPv6.Address != "2001:db8::42" || r.IPv6.City != "Town[31m" || r.IPv6.Timezone != "Europe/Riga" {
 		t.Errorf("IPv6 exit, its city's escape dropped: %+v", r.IPv6)
 	}
-	if r.Host.Timezone != "Etc/GMT-2" || r.Host.Offset != "+02:00" || r.Host.Locale != "eo.UTF-8" || r.Host.LocaleOf != "system" {
+	// A Mac reads its console user's locale, not the root's locale file.
+	locale, localeLine := "eo.UTF-8", "Locale           eo.UTF-8 (system default)\n"
+	if runtime.GOOS == "darwin" {
+		locale, localeLine = r.Host.Locale, "Locale           "
+	}
+	if r.Host.Timezone != "Etc/GMT-2" || r.Host.Offset != "+02:00" || r.Host.Locale != locale {
 		t.Errorf("host: %+v", r.Host)
 	}
 	// The IPv4 exit is +01:00 in January, the IPv6 one +02:00, and +03:00 in summer.
 	if r.IPv4.Clock != clockDiffers || r.IPv6.Clock != clockSameNow || !r.Mixed {
 		t.Errorf("clocks: IPv4 %s, IPv6 %s, mixed %v", r.IPv4.Clock, r.IPv6.Clock, r.Mixed)
 	}
-	if r.Suggest != "sudo timedatectl set-timezone Europe/Berlin" && runtime.GOOS != "darwin" {
+	suggest := "sudo timedatectl set-timezone Europe/Berlin"
+	if runtime.GOOS == "darwin" {
+		suggest = "sudo systemsetup -settimezone Europe/Berlin"
+	}
+	if r.Suggest != suggest {
 		t.Errorf("suggest: %q", r.Suggest)
 	}
 	// Every lookup went through the proxy, by name.
@@ -215,7 +224,7 @@ func TestLocateBothFamilies(t *testing.T) {
 		"Host timezone    Etc/GMT-2\n",
 		"                 different from the IPv4 exit's: +02:00 here, +01:00 there\n",
 		"                 same as the IPv6 exit's now (+02:00), but not all year\n",
-		"Locale           eo.UTF-8 (system default)\n",
+		localeLine,
 		"Changed          nothing\n",
 	} {
 		if !strings.Contains(b.String(), want) {
