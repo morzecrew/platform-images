@@ -168,7 +168,10 @@ fetches="$(grep -c 'GET /free/' "${WORK}/httpd.log")"
 	-e GEOIP_URL="http://127.0.0.1:${WEB_PORT}/free/" "${IMAGE}" >/dev/null
 wait_log "holding DB-IP Lite ${MONTH}, kept in /var/lib/geoip"
 expect_in "the kept database answers after a restart" "$(where -H 'X-Forwarded-For: 2001:db8:a::1')" '"timezone":"Antarctica/Troll"'
-[ "$(grep -c 'GET /free/' "${WORK}/httpd.log")" = "${fetches}" ] || fail "fetched again, holding this month's"
-echo "ok: holding this month's, it did not fetch again"
+# Unless the month turned since the first fetch: then a fetch is due.
+if [ "$(date -u +%Y-%m)" = "${MONTH}" ]; then
+	[ "$(grep -c 'GET /free/' "${WORK}/httpd.log")" = "${fetches}" ] || fail "fetched again, holding this month's"
+	echo "ok: holding this month's, it did not fetch again"
+fi
 
 echo "PASS: ${IMAGE}"
