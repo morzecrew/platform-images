@@ -168,8 +168,10 @@ type answer struct {
 }
 
 // ServeHTTP answers GET /where. It reads the request's address and its
-// Accept-Language, nothing else, and logs nothing.
+// Accept-Language, nothing else, and logs nothing. No answer is cached, a
+// refusal included.
 func (g *geo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Path != "/where" {
 		http.NotFound(w, r)
 		return
@@ -189,7 +191,6 @@ func (g *geo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ans.Family = 4
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(ans)
 }
 

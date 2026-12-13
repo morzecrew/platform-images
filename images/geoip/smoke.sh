@@ -140,6 +140,8 @@ expect_in "no record: every field unknown" "$(where -H 'X-Forwarded-For: 198.51.
 	"\"estimated\":{\"country\":null,\"region\":null,\"city\":null,\"timezone\":null,\"source\":\"DB-IP Lite ${MONTH}\"}}"
 expect_in "a last entry that is no address is refused" "$(where -H 'X-Forwarded-For: unknown')" $'\n400'
 expect_in "another method is refused" "$(where -X POST)" $'\n405'
+expect_in "a refusal is not cached either" \
+	"$(curl --noproxy '*' -s -D - -o /dev/null --max-time 10 -X POST "http://127.0.0.1:${PORT}/where")" "Cache-Control: no-store"
 headers="$(curl --noproxy '*' -s -D - -o /dev/null --max-time 10 "http://127.0.0.1:${PORT}/where")"
 expect_in "not cached" "${headers}" "Cache-Control: no-store"
 case "${headers}" in *Access-Control-*) fail "the image set a CORS header" ;; esac
