@@ -101,6 +101,7 @@ var img = &envconf.Image{
 		{Name: "XRAY_SUBSCRIPTION_INTERVAL", Default: "1h"},
 		{Name: "XRAY_SUBSCRIPTION_PROXY", Default: ""},
 		{Name: "XRAY_SUBSCRIPTION_CACHE", Default: ""},
+		{Name: "XRAY_SUBSCRIPTION_MARK", Default: ""},
 		{Name: "XRAY_SUBSCRIPTION_PIN", Default: ""},
 		{Name: "XRAY_GEOIP", Default: ""},
 		{Name: "XRAY_GEOSITE", Default: ""},
@@ -188,7 +189,7 @@ func start(extra []string) error {
 	if err != nil {
 		return err
 	}
-	subProxy, subPins = subSet.proxy, subSet.pins
+	subProxy, subPins, subMark = subSet.proxy, subSet.pins, subSet.mark
 	if err := geodataSettings(src, run); err != nil {
 		return err
 	}

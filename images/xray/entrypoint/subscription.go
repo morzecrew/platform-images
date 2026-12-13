@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -51,6 +52,11 @@ var subStale = map[string]bool{}
 // XRAY_SUBSCRIPTION_PROXY, set by start before anything is resolved, so the
 // first fetch goes the way every later one does.
 var subProxy *url.URL
+
+// XRAY_SUBSCRIPTION_MARK, set by start before anything is resolved: the
+// firewall mark every socket a subscription's outbounds open carries, 0 for
+// none.
+var subMark int64
 
 // Set at start when nothing listens on XRAY_SUBSCRIPTION_PROXY yet: it is an
 // inbound of this Xray, which isn't running. The start then fetches nothing,
@@ -130,6 +136,11 @@ func subscription(name string) (envconf.Resolution, error) {
 	var outs []any
 	if err := json.Unmarshal(body, &outs); err != nil {
 		return envconf.Resolution{}, fmt.Errorf("holds no outbounds array: %v", err)
+	}
+	if subMark != 0 {
+		for _, o := range outs {
+			markSockets(o, subMark)
+		}
 	}
 	return envconf.Resolution{Value: outs, Secrets: append(secretsOf(outs, ""), secrets...),
 		Note: fmt.Sprintf("%d outbound(s)", len(outs))}, nil
@@ -345,6 +356,69 @@ func outbounds(b []byte) ([]byte, error) {
 	return json.Marshal(c.Outbounds)
 }
 
+// markSockets gives an outbound the firewall mark: its streamSettings'
+// sockopt, one made where it has none, and any downloadSettings an XHTTP link
+// holds, in its xhttpSettings or their extra, which Xray dials with a sockopt
+// of its own. A mark the subscription set is replaced, and its customSockopt,
+// which could set one again, dropped: the machine's firewall tells this
+// Xray's sockets apart by it. Xray reads its config with encoding/json, which
+// takes a key in any case, so every spelling of these keys is marked.
+func markSockets(o any, mark int64) {
+	ob, ok := o.(map[string]any)
+	if !ok {
+		return
+	}
+	settle(ob, "streamSettings")
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				if s, ok := e.(map[string]any); ok && (strings.EqualFold(k, "streamSettings") || strings.EqualFold(k, "downloadSettings")) {
+					for _, so := range settle(s, "sockopt") {
+						for sk := range so {
+							if strings.EqualFold(sk, "mark") || strings.EqualFold(sk, "customSockopt") {
+								delete(so, sk)
+							}
+						}
+						so["mark"] = mark
+					}
+				}
+				walk(e)
+			}
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		}
+	}
+	walk(ob)
+}
+
+// settle returns the objects m holds under name, in any case: one that holds
+// something else instead, null included, is made an empty object, and with
+// none, one is added under name itself.
+func settle(m map[string]any, name string) []map[string]any {
+	var out []map[string]any
+	for k, v := range m {
+		if !strings.EqualFold(k, name) {
+			continue
+		}
+		o, ok := v.(map[string]any)
+		if !ok {
+			o = map[string]any{}
+			m[k] = o
+		}
+		out = append(out, o)
+	}
+	if out == nil {
+		o := map[string]any{}
+		m[name] = o
+		out = append(out, o)
+	}
+	return out
+}
+
 // secretsOf lists every string in v but those under a subPlain key.
 func secretsOf(v any, key string) []string {
 	var out []string
@@ -445,6 +519,7 @@ type subSettings struct {
 	interval time.Duration
 	proxy    *url.URL // nil: fetched directly
 	pins     [][]byte
+	mark     int64 // 0: none
 }
 
 func subscriptionSettings() (subSettings, error) {
@@ -470,6 +545,19 @@ func subscriptionSettings() (subSettings, error) {
 		return s, err
 	}
 	s.pins = pins
+	// Xray takes a mark as a signed 32-bit number.
+	if m := img.Get("XRAY_SUBSCRIPTION_MARK"); m != "" {
+		// Decimal, or hex after 0x: never octal, as base 0 would read 0100.
+		base, digits := 10, m
+		if strings.HasPrefix(m, "0x") || strings.HasPrefix(m, "0X") {
+			base, digits = 16, m[2:]
+		}
+		v, err := strconv.ParseInt(digits, base, 32)
+		if err != nil || v < 1 {
+			return s, errors.New("XRAY_SUBSCRIPTION_MARK is not a firewall mark Xray takes: a number from 1 to 2147483647, decimal or 0x hex")
+		}
+		s.mark = v
+	}
 	if c := img.Get("XRAY_SUBSCRIPTION_CACHE"); c != "" &&
 		(envconf.Overlap(c, img.Get("XRAY_SOURCE_DIR")) || envconf.Overlap(c, img.Get("XRAY_RUNTIME_DIR"))) {
 		return s, fmt.Errorf("XRAY_SUBSCRIPTION_CACHE (%s) overlaps XRAY_SOURCE_DIR or XRAY_RUNTIME_DIR, whose files it would replace: point it at a directory of its own", c)

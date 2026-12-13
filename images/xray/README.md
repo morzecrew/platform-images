@@ -683,6 +683,15 @@ subscription, the entrypoint stays as Xray's parent: it passes `SIGTERM` and
   `http` or `https` URL, or a 17th URL, is refused by its number. Every string
   in the outbounds, but their `protocol`, `network`, `security`, `flow`,
   `fingerprint`, `mode`, `tag` and `type`, is redacted from Xray's output.
+- **Marked.** With `XRAY_SUBSCRIPTION_MARK` set, every socket the
+  subscription's outbounds open carries that firewall mark: it is set as
+  each one's `streamSettings.sockopt.mark`, and an XHTTP link's
+  `downloadSettings`' too, however the keys are spelt, over any mark the
+  subscription names; its `customSockopt`, which could set one again, is
+  dropped. A host's firewall can then tell this Xray's own connections from
+  any other process's, as dotdash-client's kill switch does. Setting a mark takes
+  `CAP_NET_ADMIN` or `CAP_NET_RAW`; without either, Xray skips that socket's
+  other `sockopt` settings too, and says so at the info level.
 
 ### A signed subscription
 
@@ -1592,6 +1601,7 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_SUBSCRIPTION_INTERVAL` | `1h` | How often a [subscription](#a-subscriptions-outbounds) is fetched again. A Go duration, 1s or more. |
 | `XRAY_SUBSCRIPTION_PROXY` | unset | A `socks5://`, `socks5h://` or `http://` inbound of this Xray a subscription, and pinned geodata, is fetched through, directly when that gets no body (a subscription refused for what it holds is not fetched again directly). No login. Unset means directly. |
 | `XRAY_SUBSCRIPTION_PIN` | unset | Pins as `subscription-pin` prints them, separated by spaces, commas or newlines: a [subscription](#a-signed-subscription) is taken only signed by one of their keys. Unset means none is checked. |
+| `XRAY_SUBSCRIPTION_MARK` | unset | A firewall mark, from 1 to 2147483647, decimal (a leading 0 is not octal) or `0x` hex, that every socket a [subscription](#a-subscriptions-outbounds)'s outbounds open carries. Unset means none is set. |
 | `XRAY_SUBSCRIPTION_CACHE` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where each subscription's last accepted outbounds are kept, for a start while its URL is unreachable, such as `/var/lib/xray` with a volume on it: the image's is empty and 65532's, so a new volume there is writable. Unset means none. |
 | `XRAY_GEOIP` | unset | `<url> <sha256>`: a [`geoip.dat`](#geodata-from-a-url) fetched in place of the image's. |
 | `XRAY_GEOSITE` | unset | `<url> <sha256>`: a [`geosite.dat`](#geodata-from-a-url) fetched in place of the image's. |

@@ -224,9 +224,10 @@ func lookup(c *http.Client, via string, u *url.URL) ([]byte, error) {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
 			err = fmt.Errorf("no answer within %s", lookupTimeout)
-		} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
 			// Xray's socks inbound takes the request, then closes when its
-			// outbound gets nowhere.
+			// outbound gets nowhere: a reset where data was still unread, as
+			// macOS reports it.
 			err = errors.New("closed with no answer: no way out through it")
 		} else if ue := (*url.Error)(nil); errors.As(err, &ue) {
 			err = ue.Err // which repeats the whole URL otherwise
