@@ -125,10 +125,13 @@ func run() error {
 // newServer serves g with net/http's own log discarded: it would otherwise
 // write a line about some requests, naming their peer.
 func newServer(g *geo) *http.Server {
+	// A request is a GET with no body, so the whole of it, and of the
+	// answer, fits a short deadline: a slow client holds nothing for long.
 	return &http.Server{
-		Handler:           g,
-		ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog:          log.New(io.Discard, "", 0),
+		Handler:      g,
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		ErrorLog:     log.New(io.Discard, "", 0),
 	}
 }
 
