@@ -333,6 +333,9 @@ func TestZones(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	// Empty is unset, so the defaults hold whatever the caller's environment.
+	t.Setenv("GEOIP_PORT", "")
+	t.Setenv("GEOIP_URL", "")
 	c, err := load()
 	if err != nil || c.port != "8080" || c.url.String() != "https://download.db-ip.com/free/" {
 		t.Fatalf("defaults: %v %v", c, err)
