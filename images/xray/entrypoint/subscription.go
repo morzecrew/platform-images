@@ -359,28 +359,30 @@ func outbounds(b []byte) ([]byte, error) {
 // markSockets gives an outbound the firewall mark: its streamSettings'
 // sockopt, one made where it has none, and any downloadSettings an XHTTP link
 // holds, in its xhttpSettings or their extra, which Xray dials with a sockopt
-// of its own. A mark the subscription set is replaced: the machine's
-// firewall tells this Xray's sockets apart by it.
+// of its own. A mark the subscription set is replaced, and its customSockopt,
+// which could set one again, dropped: the machine's firewall tells this
+// Xray's sockets apart by it. Xray reads its config with encoding/json, which
+// takes a key in any case, so every spelling of these keys is marked.
 func markSockets(o any, mark int64) {
 	ob, ok := o.(map[string]any)
 	if !ok {
 		return
 	}
-	if _, ok := ob["streamSettings"].(map[string]any); !ok {
-		ob["streamSettings"] = map[string]any{}
-	}
+	settle(ob, "streamSettings")
 	var walk func(v any)
 	walk = func(v any) {
 		switch v := v.(type) {
 		case map[string]any:
 			for k, e := range v {
-				if s, ok := e.(map[string]any); ok && (k == "streamSettings" || k == "downloadSettings") {
-					so, ok := s["sockopt"].(map[string]any)
-					if !ok {
-						so = map[string]any{}
-						s["sockopt"] = so
+				if s, ok := e.(map[string]any); ok && (strings.EqualFold(k, "streamSettings") || strings.EqualFold(k, "downloadSettings")) {
+					for _, so := range settle(s, "sockopt") {
+						for sk := range so {
+							if strings.EqualFold(sk, "mark") || strings.EqualFold(sk, "customSockopt") {
+								delete(so, sk)
+							}
+						}
+						so["mark"] = mark
 					}
-					so["mark"] = mark
 				}
 				walk(e)
 			}
@@ -391,6 +393,30 @@ func markSockets(o any, mark int64) {
 		}
 	}
 	walk(ob)
+}
+
+// settle returns the objects m holds under name, in any case: one that holds
+// something else instead, null included, is made an empty object, and with
+// none, one is added under name itself.
+func settle(m map[string]any, name string) []map[string]any {
+	var out []map[string]any
+	for k, v := range m {
+		if !strings.EqualFold(k, name) {
+			continue
+		}
+		o, ok := v.(map[string]any)
+		if !ok {
+			o = map[string]any{}
+			m[k] = o
+		}
+		out = append(out, o)
+	}
+	if out == nil {
+		o := map[string]any{}
+		m[name] = o
+		out = append(out, o)
+	}
+	return out
 }
 
 // secretsOf lists every string in v but those under a subPlain key.
@@ -521,7 +547,12 @@ func subscriptionSettings() (subSettings, error) {
 	s.pins = pins
 	// Xray takes a mark as a signed 32-bit number.
 	if m := img.Get("XRAY_SUBSCRIPTION_MARK"); m != "" {
-		v, err := strconv.ParseInt(m, 0, 32)
+		// Decimal, or hex after 0x: never octal, as base 0 would read 0100.
+		base, digits := 10, m
+		if strings.HasPrefix(m, "0x") || strings.HasPrefix(m, "0X") {
+			base, digits = 16, m[2:]
+		}
+		v, err := strconv.ParseInt(digits, base, 32)
 		if err != nil || v < 1 {
 			return s, errors.New("XRAY_SUBSCRIPTION_MARK is not a firewall mark Xray takes: a number from 1 to 2147483647, decimal or 0x hex")
 		}
