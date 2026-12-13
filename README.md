@@ -65,6 +65,7 @@ Tags follow bake defaults. The image name carries what is inside; bake variables
 | [caddy-l4](./images/caddy-l4) | Upstream's Caddy with one module built in, mholt/caddy-l4: a listener wrapper passes chosen TLS server names through, untouched, to a backend that terminates TLS itself, while the HTTP app serves every other connection. The binary can be copied out for a Caddy run as a service. |
 | [proxy-warm](./images/proxy-warm) | A SOCKS5 front for upstream proxies, as uid 65532 on distroless: connections to each kept open and logged in ahead of use, a client answered at once and its CONNECT sent with its first bytes, UDP associations kept ready once asked for. Lines from the xray image's upstreams list, tagged `warm=<n>`. |
 | [openflux](./images/openflux) | OpenFlux's core, a tunnel whose client and exit meet on a room or document of a service a network still lets through, built from a release tag's source and pinned by its commit, as uid 65532 on Alpine. An exit given an upstream SOCKS5 proxy sends its UDP through it or not at all (a patch until a release carries it); one given none dials directly, as upstream's does. GPL-3.0-or-later. |
+| [geoip](./images/geoip) | The address a request came from, and an estimate of its country, region, city and timezone from DB-IP's IP to City Lite database (CC BY 4.0), answered at `GET /where` behind a reverse proxy, as uid 65532 on distroless. The database is fetched monthly into a volume and checked whole before it is used; nothing is logged per request. |
 | [acme-dns](./images/acme-dns) | acme-dns, the DNS server and HTTP API that answer ACME DNS-01 checks for a delegated zone, built from a release tag's source and pinned by its commit, with the fix that renews its own API certificate while it runs (a patch until a release carries it). Root on Alpine with `NET_BIND_SERVICE`, as upstream's image, and its `sh`, `nslookup` and `wget` for a bundle's health check. MIT. |
 
 ## Consuming these images
@@ -169,7 +170,7 @@ authenticates only a client that shares X25519MLKEM768.
 | openflux | WebRTC carriers, DTLS 1.2 | classical | its source |
 | openflux | HTTPS carriers | offer all three hybrid groups | its build info; the services are third parties, so not tested |
 | openvpn | control channel, and the data channel's keys derived from it | offers X25519MLKEM768, and `tls-groups` can require it. A static-key config (`secret`), deprecated in 2.6, has no TLS: no key exchange (pre-shared key) | negotiated in its smoke test; the static key measured for Spec 0008, not tested in CI |
-| caddy-acmedns, caddy-l4, proxy-warm, rustfs, uv-builder | their TLS listeners and transports | unknown | not tested |
+| caddy-acmedns, caddy-l4, geoip, proxy-warm, rustfs, uv-builder | their TLS listeners and transports | unknown | not tested |
 
 Every bake run uploads one report per target and runner, as the artifact
 `crypto-capabilities-<target>-<runner>`. It names each Go binary's TLS
