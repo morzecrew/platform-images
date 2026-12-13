@@ -12,6 +12,7 @@ package main
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -188,6 +189,12 @@ func (g *geo) fetch(month string) error {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
+		// A *url.Error repeats the whole URL, its query unredacted; what
+		// lies beneath it does not.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return fmt.Errorf("%s: %v", envconf.Shown(u), err)
 	}
 	defer resp.Body.Close()

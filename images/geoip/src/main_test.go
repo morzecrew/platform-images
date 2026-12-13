@@ -275,6 +275,16 @@ func TestRefresh(t *testing.T) {
 	}
 }
 
+// A failed fetch names its URL with the query and the password redacted.
+func TestFetchErrorRedacted(t *testing.T) {
+	g := testGeo(t)
+	g.base, _ = url.Parse("http://mirror:s3cret-pass@127.0.0.1:1/free/?token=s3cret-token")
+	err := g.fetch("2026-12")
+	if err == nil || strings.Contains(err.Error(), "s3cret") || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("error %v", err)
+	}
+}
+
 func TestRefreshTooLarge(t *testing.T) {
 	defer func(m int64) { fetchMax = m }(fetchMax)
 	fetchMax = 100
