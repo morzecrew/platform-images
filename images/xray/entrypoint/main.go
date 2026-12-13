@@ -24,6 +24,9 @@
 //	                                           (gateway_agent.go)
 //	xray-entrypoint links                      print the observatory's last
 //	                                           probe of each outbound (links.go)
+//	xray-entrypoint location [--json]          print where traffic through
+//	                                           XRAY_EXIT_PROXY exits and the
+//	                                           host's timezone (location.go)
 //	xray-entrypoint <anything else...>         exec xray with those arguments
 //
 // Xray reads no value from a file and expands no variable, so a secret can
@@ -105,6 +108,11 @@ var img = &envconf.Image{
 		{Name: "XRAY_GATEWAY_INTERVAL", Default: "1m"},
 		{Name: "XRAY_GATEWAY_STATUS", Default: "/run/gateway/status.json"},
 		{Name: "XRAY_METRICS_URL", Default: ""},
+		{Name: "XRAY_EXIT_PROXY", Default: ""},
+		{Name: "XRAY_EXIT_URL", Default: "https://api.ipify.org"},
+		{Name: "XRAY_EXIT_URL6", Default: "https://api6.ipify.org"},
+		{Name: "XRAY_EXIT_INFO_URL", Default: "https://ipinfo.io"},
+		{Name: "XRAY_HOST_ROOT", Default: "/"},
 	},
 	Upstream: map[string]bool{
 		"XRAY_LOCATION_ASSET": true, "XRAY_LOCATION_CERT": true,
@@ -142,6 +150,9 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "links" {
 		os.Exit(linksCmd(os.Stdout))
+	}
+	if len(args) > 0 && args[0] == "location" {
+		os.Exit(locationCmd(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 {
 		if derive, ok := clientValues[args[0]]; ok {

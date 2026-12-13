@@ -1425,6 +1425,76 @@ dotdash-relay-1-xhttp  down   -
 It exits 1 and says why when `XRAY_METRICS_URL` is unset, the listener does
 not answer, or nothing has been probed yet, as in the first minute.
 
+## Location
+
+`xray-entrypoint location` reports where traffic through a proxy exits,
+for IPv4 and IPv6 apart, the host's timezone and locale, and whether the
+host's timezone keeps the same clock as each exit's. It changes nothing:
+it suggests the command that would set the timezone and runs none.
+
+```text
+IPv4 exit        203.0.113.42, XX (Region, City), Europe/Berlin (estimated)
+IPv6 exit        not observed: api6.ipify.org through socks5h://127.0.0.1:7891: no answer within 10s
+Host timezone    Europe/Riga
+                 different from the IPv4 exit's: +02:00 here, +01:00 there
+Locale           C.UTF-8 (system default)
+To match         sudo timedatectl set-timezone Europe/Berlin
+Changed          nothing
+```
+
+- **The lookups** go through `XRAY_EXIT_PROXY`, an `http`, `socks5` or
+  `socks5h` inbound of this Xray, and never directly: it is required, and
+  a lookup that fails is reported as `not observed` with its reason, not
+  tried another way. `XRAY_EXIT_URL` and `XRAY_EXIT_URL6` answer the
+  exit's address as text, which must be of their family;
+  `XRAY_EXIT_INFO_URL` is asked `<url>/<address>/json` for `country`,
+  `region`, `city` and `timezone`. Each is `https` or `none`, which skips
+  it; each answer is at most 64 KiB, within 10 seconds, and a redirect is
+  not followed.
+- **The exit's place is estimated**: it is the lookup service's view of the
+  address.
+- **The host's timezone** is `/etc/localtime`'s rules, under
+  `XRAY_HOST_ROOT`. Its name is the link's target under `zoneinfo/`, or, for
+  a plain file, the file under `/usr/share/zoneinfo` with the same bytes;
+  without either, it is unnamed and still compared. In a container, mount
+  the host's `/etc` and `/usr/share` read-only under one directory, such as
+  `/host`, and set `XRAY_HOST_ROOT` to it.
+- **The locale** is reported, not compared. On Linux it is `LANG` from
+  `/etc/locale.conf` or `/etc/default/locale`, the system's default. On a
+  Mac it is the console user's `AppleLocale` and `AppleLanguages`, read as
+  that user, which needs root.
+- **The comparison**, per exit with a timezone: `same clock` when both zones
+  give the same UTC offset at every hour of the next 365 days, which holds
+  for aliases, `same now` when they agree only now, `different` otherwise.
+  `Exits: mixed` says the IPv4 and IPv6 exits' zones keep different clocks.
+- **To match** names the IPv4 exit's zone, else the IPv6 one's, in
+  `timedatectl` on Linux and `systemsetup` on a Mac, unless the host keeps
+  its clock already.
+
+`--json` prints the same as one object:
+
+```json
+{
+  "location": 1,
+  "ipv4": {"address": "203.0.113.42", "country": "XX", "region": "Region", "city": "City",
+           "timezone": "Europe/Berlin", "estimated": true, "clock": "different", "offset": "+01:00"},
+  "ipv6": {"error": "api6.ipify.org through socks5h://127.0.0.1:7891: no answer within 10s", "clock": "unknown"},
+  "mixed": false,
+  "host": {"timezone": "Europe/Riga", "offset": "+02:00", "locale": "C.UTF-8", "locale_of": "system"},
+  "suggest": "sudo timedatectl set-timezone Europe/Berlin",
+  "changed": "nothing"
+}
+```
+
+An exit also has `skipped` for a `none` URL and `details_error` when its
+address came but its details did not; the host, `timezone_error`,
+`languages` on a Mac (`locale_of` is then `console user`) and
+`locale_error`. Empty fields are left out.
+
+It exits 0 whenever it reported, unknown parts included, and 1, saying why,
+when `XRAY_EXIT_PROXY` is not a proxy URL or a lookup URL is neither
+`https` nor `none`.
+
 ## On a Mac
 
 The index holds a `darwin/arm64` manifest beside `linux/amd64` and
@@ -1526,6 +1596,11 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_GATEWAY_INTERVAL` | `1m` | How often a [gateway's agent](#the-agent) fetches its groups' lists. A Go duration, 1s or more. |
 | `XRAY_GATEWAY_STATUS` | `/run/gateway/status.json` | Where the agent writes its status, in a directory 65532 can write: the image's, or a tmpfs on it. |
 | `XRAY_METRICS_URL` | unset | Xray's [metrics](#links) listener, such as `http://127.0.0.1:7893`, that `links` reads. |
+| `XRAY_EXIT_PROXY` | unset | The inbound [`location`](#location)'s lookups go through, such as `socks5h://127.0.0.1:7891`. Required by `location`. |
+| `XRAY_EXIT_URL` | `https://api.ipify.org` | What `location` asks for the IPv4 exit's address, or `none`. |
+| `XRAY_EXIT_URL6` | `https://api6.ipify.org` | What `location` asks for the IPv6 exit's address, or `none`. |
+| `XRAY_EXIT_INFO_URL` | `https://ipinfo.io` | What `location` asks, as `<url>/<address>/json`, for an exit's place and timezone, or `none`. |
+| `XRAY_HOST_ROOT` | `/` | Where the host's `/etc` and `/usr/share` are, for `location`'s timezone and locale: `/host` with them mounted at `/host/etc` and `/host/usr/share`. |
 | `XRAY_GEODATA_DIR` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where fetched geodata is kept, such as `/var/lib/xray/geodata` with a volume on `/var/lib/xray`. Needed by `XRAY_GEOIP` and `XRAY_GEOSITE`. |
 | `XRAY_TUN_SYSTEM_DNS` | unset | macOS only: `1` makes the tun inbound's gateway the [system resolver](#the-system-resolver) while Xray runs. |
 | `XRAY_TUN_SYSTEM_DNS_SPLIT` | unset | macOS only, with `XRAY_TUN_SYSTEM_DNS`: `<domain>=<address>` pairs whose names go to that address instead, such as `ts.net=100.100.100.100`. |
@@ -1569,7 +1644,7 @@ and in the healthcheck's output.
 
 Any first argument other than `run`, `healthcheck`, `fetch`, `dial`,
 `vless-encryption`, `reality-password`, `relay-id`, `hysteria2-pin`,
-`hysteria2-auth`, `gateway-status` or `links` goes straight to `xray`, so
+`hysteria2-auth`, `gateway-status`, `links` or `location` goes straight to `xray`, so
 upstream's tools work:
 
 ```sh
