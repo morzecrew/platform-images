@@ -47,8 +47,8 @@ func fixtureRecords() map[string]map[string]any {
 	}
 }
 
-// XB has one zone of its own, and keeps it though XD's zone, which XB also
-// keeps, is nearer Beta. XC is first on no line, so it has XB's.
+// XB keeps two zones, one listed first under XD, which is nearer Beta: its
+// clock is the one Beta keeps. XC is listed only beside XB.
 const testZones = `# codes	coordinates	TZ	comments
 XA	+1000-02000	Test/West
 XA	+1000+02000	Test/East	the east
@@ -118,8 +118,8 @@ func TestWhere(t *testing.T) {
 	}{
 		{"IPv4, the zone nearest among several", "10.0.0.2:4000", []string{"X-Forwarded-For", "203.0.113.42", "Accept-Language", "en-US,en;q=0.9"},
 			est(`"address":"203.0.113.42","family":4,"accept_language":"en-US,en;q=0.9","estimated":{"country":"XA","region":"West Region","city":"Alpha","timezone":"Test/West"`)},
-		{"IPv6, its own zone over a nearer neighbour's; the last X-Forwarded-For entry", "10.0.0.2:4000", []string{"X-Forwarded-For", "203.0.113.42, 2001:db8:1::5"},
-			est(`"address":"2001:db8:1::5","family":6,"accept_language":"","estimated":{"country":"XB","region":"Isle","city":"Beta","timezone":"Test/Isle"`)},
+		{"IPv6, the nearest zone listing the country, listed first under another; the last X-Forwarded-For entry", "10.0.0.2:4000", []string{"X-Forwarded-For", "203.0.113.42, 2001:db8:1::5"},
+			est(`"address":"2001:db8:1::5","family":6,"accept_language":"","estimated":{"country":"XB","region":"Isle","city":"Beta","timezone":"Test/Neighbour"`)},
 		{"the last of several headers", "10.0.0.2:4000", []string{"X-Forwarded-For", "198.51.100.1", "X-Forwarded-For", "2001:db8:a::1"},
 			est(`"address":"2001:db8:a::1","family":6,"accept_language":"","estimated":{"country":"AQ","region":null,"city":"Troll","timezone":"Antarctica/Troll"`)},
 		{"a mapped IPv4 address is IPv4", "10.0.0.2:4000", []string{"X-Forwarded-For", "::ffff:203.0.113.7"},
@@ -129,7 +129,7 @@ func TestWhere(t *testing.T) {
 		{"no record", "10.0.0.2:4000", []string{"X-Forwarded-For", "198.51.100.7"},
 			est(`"address":"198.51.100.7","family":4,"accept_language":"","estimated":{"country":null,"region":null,"city":null,"timezone":null`)},
 		{"no header: the peer", "[2001:db8:1::9%eth0]:5555", nil,
-			est(`"address":"2001:db8:1::9","family":6,"accept_language":"","estimated":{"country":"XB","region":"Isle","city":"Beta","timezone":"Test/Isle"`)},
+			est(`"address":"2001:db8:1::9","family":6,"accept_language":"","estimated":{"country":"XB","region":"Isle","city":"Beta","timezone":"Test/Neighbour"`)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := get200(t, g, c.remote, c.header...)
@@ -296,9 +296,14 @@ func TestLoadSkipsABadFile(t *testing.T) {
 	g := testGeo(t)
 	os.WriteFile(filepath.Join(g.dir, fileName("2026-11")), mmdb(t, dbType, fixtureRecords()), 0o644)
 	os.WriteFile(filepath.Join(g.dir, fileName("2026-12")), []byte("torn"), 0o644)
+	// What a fetch left when a stop cut it short.
+	os.WriteFile(filepath.Join(g.dir, ".fetch-123"), []byte("half"), 0o644)
 	g.load()
 	if g.month != "2026-11" {
 		t.Fatalf("holding %q, not 2026-11", g.month)
+	}
+	if _, err := os.Stat(filepath.Join(g.dir, ".fetch-123")); !os.IsNotExist(err) {
+		t.Fatalf("a torn fetch is left: %v", err)
 	}
 }
 
@@ -307,7 +312,7 @@ func TestZones(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(z["XA"]) != 2 || len(z["XB"]) != 1 || z["XB"][0].name != "Test/Isle" || len(z["XC"]) != 1 || z["XC"][0].name != "Test/Isle" {
+	if len(z["XA"]) != 2 || len(z["XB"]) != 2 || len(z["XD"]) != 1 || len(z["XC"]) != 1 || z["XC"][0].name != "Test/Isle" {
 		t.Fatalf("%v", z)
 	}
 	troll := z["AQ"][0]
@@ -320,7 +325,7 @@ func TestZones(t *testing.T) {
 		}
 	}
 	// Across the antimeridian, east is nearer than its longitude says.
-	far := []zone{{"Test/Near", 0, 170, true}, {"Test/Far", 0, -175, true}}
+	far := []zone{{"Test/Near", 0, 170}, {"Test/Far", 0, -175}}
 	lat, lon := 0.0, -179.0
 	if got := zoneFor(far, &lat, &lon); got != "Test/Far" {
 		t.Fatalf("nearest %s", got)

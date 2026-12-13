@@ -125,10 +125,10 @@ DB-IP's Lite records carry coordinates and no timezone. The estimate is a
 zone from tzdata's `zone1970.tab`, which the floating base brings current
 with each weekly rebuild: the record's country's only zone, or the one
 nearest the record's coordinates among its several, or unknown with neither.
-A country's zones are those whose line in the table lists it first, which are
-named for its own cities, or every zone that lists it when it is first on
-none. The estimate is a timezone that keeps the address's clock; its name
-need not be the city the address is in.
+A country's zones are every line in the table that lists it, so the nearest
+can be named for a neighbouring country's city that keeps the same clock.
+Compare an estimate by its clock, not its name. It is the clock of the
+nearest zone's city, which an address near a zone's edge may not keep.
 
 ## What it keeps
 

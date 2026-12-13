@@ -6,8 +6,8 @@ package main
 // name it was fetched as, which is where its month is read. A file is taken
 // only once it opens as DBIP-City-Lite and verifies whole; until one is held,
 // /where answers with no estimate. Its records carry no timezone: the
-// estimate is a zone of the record's country in tzdata's zone1970.tab, its
-// only one, or the one nearest the record's coordinates.
+// estimate is the zone in tzdata's zone1970.tab for the record's country
+// nearest the record's coordinates, or the country's only zone.
 
 import (
 	"compress/gzip"
@@ -21,7 +21,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,8 +112,13 @@ func str(s string) *string {
 
 func fileName(month string) string { return "dbip-city-lite-" + month + ".mmdb" }
 
-// load takes the newest database kept in dir that still opens, if any.
+// load takes the newest database kept in dir that still opens, if any, and
+// removes what a fetch cut short by a stop left behind.
 func (g *geo) load() {
+	torn, _ := filepath.Glob(filepath.Join(g.dir, ".fetch-*"))
+	for _, f := range torn {
+		os.Remove(f)
+	}
 	kept, _ := filepath.Glob(filepath.Join(g.dir, fileName("*")))
 	for i := len(kept) - 1; i >= 0; i-- { // Glob sorts, so the newest is last
 		month := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(kept[i]), "dbip-city-lite-"), ".mmdb")
@@ -261,16 +265,12 @@ func (g *geo) take(db *maxminddb.Reader, month string) {
 type zone struct {
 	name     string
 	lat, lon float64
-	own      bool // the line lists the country first: its city is the country's
 }
 
 // parseZones reads zone1970.tab: per line, country codes separated by
-// commas, ISO 6709 coordinates and a zone name, tab-separated. A line lists
-// first the country of the city it is named for, then the others that keep
-// its clock. A country's zones are its own, those whose line lists it first,
-// or, when it is first on none, every zone whose line lists it. Without
-// that, the nearest zone could be a neighbour's, named for a city across a
-// border, where the country has a zone of its own with the same clock.
+// commas, ISO 6709 coordinates and a zone name, tab-separated. A zone is
+// every listed country's, so the nearest can be named for a neighbour's city
+// that keeps the same clock: the clock is what the estimate is for.
 func parseZones(tab string) (map[string][]zone, error) {
 	m := map[string][]zone{}
 	for i, line := range strings.Split(tab, "\n") {
@@ -285,13 +285,8 @@ func parseZones(tab string) (map[string][]zone, error) {
 		if !ok {
 			return nil, fmt.Errorf("line %d: %q is not ±DDMM[SS]±DDDMM[SS]", i+1, f[1])
 		}
-		for j, cc := range strings.Split(f[0], ",") {
-			m[cc] = append(m[cc], zone{f[2], lat, lon, j == 0})
-		}
-	}
-	for cc, zs := range m {
-		if own := slices.DeleteFunc(slices.Clone(zs), func(z zone) bool { return !z.own }); len(own) > 0 {
-			m[cc] = own
+		for _, cc := range strings.Split(f[0], ",") {
+			m[cc] = append(m[cc], zone{f[2], lat, lon})
 		}
 	}
 	if len(m) == 0 {
