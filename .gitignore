@@ -1,2 +1,4 @@
 .claude/projects/
 .claude/settings.local.json
+# What `go build` writes in an image's entrypoint directory.
+images/*/entrypoint/entrypoint
