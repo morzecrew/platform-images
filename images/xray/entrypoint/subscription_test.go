@@ -197,6 +197,62 @@ func TestSubscriptionResolvesAndRedacts(t *testing.T) {
 	}
 }
 
+func TestSubscriptionMarksEverySocket(t *testing.T) {
+	body := `{"outbounds": [
+  {"tag": "a", "protocol": "vless", "streamSettings": {"network": "raw", "sockopt": {"tcpUserTimeout": 15000, "mark": 7}}},
+  {"tag": "b", "protocol": "vless", "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": "/p",
+    "extra": {"downloadSettings": {"address": "cdn.example.net", "network": "xhttp"}}}}},
+  {"tag": "c", "protocol": "hysteria", "streamSettings": {"network": "hysteria", "sockopt": null}},
+  {"tag": "dns-out", "protocol": "dns"}]}`
+	_, u, _ := subServer(t, 200, body)
+	mark := func(v any, path ...string) any {
+		for _, k := range path {
+			m, _ := v.(map[string]any)
+			v = m[k]
+		}
+		return v
+	}
+	for _, m := range []int64{0, 11821} {
+		subs, subMark = map[string][]byte{}, m
+		res, err := subscription(urlFile(t, u))
+		if err != nil {
+			t.Fatal(err)
+		}
+		outs := res.Value.([]any)
+		var want any = m
+		for i, o := range outs {
+			if m == 0 && i == 0 {
+				want = float64(7) // left as the subscription has it
+			} else if m == 0 {
+				want = nil
+			}
+			if got := mark(o, "streamSettings", "sockopt", "mark"); got != want {
+				t.Errorf("mark %d, outbound %d: %v", m, i, got)
+			}
+		}
+		if got := mark(outs[1], "streamSettings", "xhttpSettings", "extra", "downloadSettings", "sockopt", "mark"); m != 0 && got != want {
+			t.Errorf("mark %d, downloadSettings: %v", m, got)
+		}
+		if got := mark(outs[0], "streamSettings", "sockopt", "tcpUserTimeout"); got != float64(15000) {
+			t.Errorf("mark %d: tcpUserTimeout %v", m, got)
+		}
+	}
+	subMark = 0
+	for _, c := range []struct{ mark, want string }{
+		{"", ""}, {"11821", ""}, {"0x2e2d", ""}, {"2147483647", ""},
+		{"0", "XRAY_SUBSCRIPTION_MARK"}, {"-1", "XRAY_SUBSCRIPTION_MARK"}, {"2147483648", "XRAY_SUBSCRIPTION_MARK"}, {"dotdash", "XRAY_SUBSCRIPTION_MARK"},
+	} {
+		t.Setenv("XRAY_SUBSCRIPTION_MARK", c.mark)
+		s, err := subscriptionSettings()
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%q: %v", c.mark, err)
+		}
+		if c.mark == "0x2e2d" && s.mark != 11821 {
+			t.Errorf("0x2e2d read as %d", s.mark)
+		}
+	}
+}
+
 func TestSubscriptionFallsBackToTheCacheThenToNothing(t *testing.T) {
 	subs = map[string][]byte{}
 	t.Setenv("XRAY_SUBSCRIPTION_CACHE", t.TempDir())
