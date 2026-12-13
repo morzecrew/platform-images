@@ -620,7 +620,7 @@ target "proxy-warm" {
 # This repository's own program (images/geoip/src), so no Renovate
 # annotation: the version moves by hand with each change to it.
 variable "GEOIP_VERSION" {
-  default = "0.1.0"
+  default = "0.1.1"
 }
 
 target "geoip" {

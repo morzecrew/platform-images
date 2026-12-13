@@ -8,7 +8,7 @@ nothing per request. uid 65532 on distroless, one static Go binary,
 
 | | |
 |---|---|
-| Image | `ghcr.io/morzecrew/geoip:0.1.0` |
+| Image | `ghcr.io/morzecrew/geoip:0.1.1` |
 | Tag | This repository's version of the program, moved by hand |
 | User | `65532:65532` (`nonroot`), never root |
 | Base | `gcr.io/distroless/static-debian13:nonroot` |
@@ -33,7 +33,7 @@ image answers it on the bundle's own machine, from a database kept there.
 ```yaml
 services:
   geoip:
-    image: ghcr.io/morzecrew/geoip:0.1.0
+    image: ghcr.io/morzecrew/geoip:0.1.1
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -94,9 +94,9 @@ program has nothing else to set. The fetch honours `HTTPS_PROXY` and
   and `timezone` is `null` when unknown: an address with no record, or a
   record without it.
 
-Each answer carries `Cache-Control: no-store`. Only `GET /where` is served:
-any other path is 404 and any other method 405. A query is ignored, and so is
-everything else the request carries.
+Each answer carries `Cache-Control: no-store`, a refusal included. Only
+`GET /where` is served: any other path is 404 and any other method 405. A
+query is ignored, and so is everything else the request carries.
 
 ## The database
 

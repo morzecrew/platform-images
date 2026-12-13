@@ -149,8 +149,8 @@ func TestWhereRefuses(t *testing.T) {
 	if want := `{"where":1,"address":"203.0.113.42","family":4,"accept_language":"","estimated":null}` + "\n"; w.Body.String() != want {
 		t.Fatalf("with no database: %s", w.Body)
 	}
-	if w := get200(t, g, "10.0.0.2:4000", "X-Forwarded-For", "203.0.113.42, unknown"); w.Code != 400 {
-		t.Fatalf("a last entry that is no address: %d", w.Code)
+	if w := get200(t, g, "10.0.0.2:4000", "X-Forwarded-For", "203.0.113.42, unknown"); w.Code != 400 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("a last entry that is no address: %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
 	}
 	for _, c := range []struct {
 		method, target string
@@ -160,6 +160,9 @@ func TestWhereRefuses(t *testing.T) {
 		g.ServeHTTP(w, httptest.NewRequest(c.method, c.target, nil))
 		if w.Code != c.code {
 			t.Errorf("%s %s: %d, not %d", c.method, c.target, w.Code, c.code)
+		}
+		if cc := w.Header().Values("Cache-Control"); len(cc) != 1 || cc[0] != "no-store" {
+			t.Errorf("%s %s: Cache-Control %q, not no-store once", c.method, c.target, cc)
 		}
 	}
 }
