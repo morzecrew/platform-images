@@ -104,6 +104,11 @@ contract. It is normative: image READMEs link here rather than restating it.
 >   own program, with nothing else to set. It reads its one file, the
 >   upstreams list, with the shared Go helper's checks, refuses with exit 78,
 >   and prints the summary with caddy's header and footer.
+> - **`geoip`** has two curated names and warns about an unknown `GEOIP_*`
+>   one, with no passthrough channel and no `_FILE` variable: it is this
+>   repository's own program, with no secret and nothing else to set. It
+>   refuses with exit 78 and prints the summary with caddy's header and
+>   footer.
 >
 > Where an image's behaviour and this section disagree, this section is the
 > target and the image is the gap. Each image's own README states what it
@@ -331,6 +336,7 @@ author to remember.
 | `proxy-warm` | neither | One project, dotdash, whose gate leaves through upstream proxies that take a login and are a round trip of tens of milliseconds away. Xray handshakes with them step by step, four round trips before a new connection's data leaves; a front that keeps connections logged in ahead of use cuts that to none. No existing proxy keeps such connections ready, so the program is this repository's own. Filed as a maintainer's call, like `caddy-l4`. See [#180](https://github.com/morzecrew/platform-images/issues/180). | 2026-11-19, **admitted** (owner's call) |
 | `openflux` | neither | One project, dotdash, needs OpenFlux's core as a last-resort way in for devices on networks that let through only some services: an exit per device on its servers, and the client in dotdash-client. Upstream publishes unsigned binaries and no image, and its exit sends UDP around its upstream proxy until a release carries OpenFluxTeam/OpenFlux#12 and #13, so the image is built from a release tag's source, pinned by its commit, with that patch. Filed as a maintainer's call, like `proxy-warm`. See [#193](https://github.com/morzecrew/platform-images/issues/193). | 2026-11-24, **admitted** (owner's call) |
 | `acme-dns` | neither | One project, dotdash, whose servers and relays take wildcard certificates through acme-dns (dotdash-utils' acme-dns bundle). Its latest release, v2.0.2, never renews its own API certificate while it runs, and the fix, acme-dns/acme-dns#410, is on the default branch alone, which upstream's image builds instead of the tag. Once that certificate expires, every certificate taken through it stops renewing. Built from the tag's source with that patch, like `openflux`. Filed as a maintainer's call. See [#212](https://github.com/morzecrew/platform-images/issues/212). | 2026-12-01, **admitted** (owner's call) |
+| `geoip` | neither | One project, dotdash-utils, whose privacy-check bundle shows a browser the address its requests come from and where that address seems to be, answered on the bundle's own machine so that no third party sees who checks. No upstream image answers a request with its own address's estimate and logs nothing per request, and DB-IP's records carry no timezone, which the estimate needs, so the program is this repository's own. Proposed in that repository's [spec 0001](https://github.com/morzecrew/dotdash-utils/blob/main/.telltale/specs/0001-browser-privacy-checker/design.md), whose row 6 leans to it, and filed as a maintainer's call. See [#252](https://github.com/morzecrew/platform-images/pull/252). | 2026-12-13, **admitted** (owner's call) |
 
 A refusal is recorded rather than left implicit, because the next person to want
 one of these will otherwise re-derive the case from scratch — and because the

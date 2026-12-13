@@ -49,6 +49,7 @@ variable "DESCRIPTIONS" {
     "caddy-l4"          = "Upstream's Caddy with the layer4 module, to pass chosen TLS server names through untouched while the HTTP app serves the rest."
     "proxy-warm"        = "A SOCKS5 front for upstream proxies that keeps connections to them open and logged in, so a new connection's data leaves at once, not four round trips to the proxy later."
     "acme-dns"          = "acme-dns, the DNS-01 helper, built from a release tag's source with the fix that renews its own API certificate while it runs; root on Alpine, as upstream's image."
+    "geoip"             = "The address a request came from and DB-IP Lite's estimate of its country, region, city and timezone, answered at /where; the database fetched monthly, nothing logged per request."
     "openflux"          = "OpenFlux's core, a tunnel over services a network still lets through, built from a release tag's source as uid 65532: an exit given an upstream proxy sends its UDP through it or not at all."
   }
 }
@@ -616,6 +617,28 @@ target "proxy-warm" {
 
 # ....................... #
 
+# This repository's own program (images/geoip/src), so no Renovate
+# annotation: the version moves by hand with each change to it.
+variable "GEOIP_VERSION" {
+  default = "0.1.0"
+}
+
+target "geoip" {
+  inherits   = ["_attested"]
+  context    = "./images/geoip"
+  contexts   = { shared = "./shared" }
+  dockerfile = "Dockerfile"
+  tags       = tag("geoip", GEOIP_VERSION)
+  labels     = label("geoip", GEOIP_VERSION)
+  args = {
+    GEOIP_VERSION = GEOIP_VERSION
+    # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
+    GO_VERSION    = "1.27.5"
+  }
+}
+
+# ....................... #
+
 # OpenFlux's releases (images/openflux/README.md), never automerged
 # (.github/renovate.json): the commit the tag names moves with the version,
 # patches go once a release carries them, and the apps the exits serve must
@@ -681,6 +704,6 @@ group "default" {
     "flyway", "caddy", "postgres", "postgres-pgvector", "postgres-cron",
     "uv-builder", "npm-builder", "python-distroless", "valkey", "rustfs", "pgbouncer",
     "xray", "mihomo", "openvpn", "caddy-acmedns", "caddy-l4", "proxy-warm", "openflux",
-    "acme-dns",
+    "acme-dns", "geoip",
   ]
 }
