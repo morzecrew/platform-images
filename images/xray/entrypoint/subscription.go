@@ -76,6 +76,11 @@ var subWait bool
 // while a geodata file waits (geodata.go), and they keep their own interval.
 var subsDue time.Time
 
+// When every subscription was last fetched, at their interval, or fetched
+// early, whether that got them or not: the early fetch counts the links down
+// since. An interval's fetch that failed doesn't count.
+var subsFetched time.Time
+
 // The keys whose values are an outbound's structure, shown in Xray's
 // messages; every other string a subscription's outbounds hold is redacted.
 var subPlain = map[string]bool{"protocol": true, "network": true, "security": true, "flow": true,
@@ -643,9 +648,9 @@ func supervise(src, run string, extra []string, s subSettings) error {
 			if refreshed != nil || !time.Now().Before(subsDue) {
 				continue
 			}
-			if n := downs.observe(time.Now(), obs, subTags(), subsDue.Add(-s.interval)); n > 0 {
+			if n := downs.observe(time.Now(), obs, subTags(), subsFetched); n > 0 {
 				fmt.Fprintf(os.Stderr, "subscription: %d link(s) down for %s: fetching the subscriptions early, once\n", n, linkDown)
-				subsDue = time.Now()
+				subsDue, subsFetched = time.Now(), time.Now()
 				timer.Reset(0)
 			}
 		case restart := <-refreshed:
@@ -834,8 +839,9 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 	if len(names) == 0 {
 		return false, true
 	}
+	began := time.Now()
 	if all {
-		subsDue = time.Now().Add(s.interval)
+		subsDue = began.Add(s.interval)
 	}
 	old := maps.Clone(subs)
 	changed := false
@@ -863,6 +869,9 @@ func refreshSubs(src, run string, extra []string, s subSettings) (bool, bool) {
 		if !bytes.Equal(b, subs[name]) {
 			subs[name], changed = b, true
 		}
+	}
+	if all && len(taken) == len(names) {
+		subsFetched = began
 	}
 	if !changed {
 		// A config issued later, with the same outbounds: the cache keeps

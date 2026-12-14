@@ -631,3 +631,23 @@ func TestEarlyFetchNeedsASubscriptionAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+// Only an interval's fetch that got every subscription moves subsFetched: one
+// that failed leaves a link that went down before it to the early fetch.
+func TestOnlyAWholeFetchCountsForTheEarlyFetch(t *testing.T) {
+	_, bad, _ := subServer(t, 500, "")
+	_, u, _ := subServer(t, 200, subConfig)
+	b, _, err := fetch(u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { subs, subsDue, subsFetched = map[string][]byte{}, time.Time{}, time.Time{} }()
+	subs, subsDue, subsFetched = map[string][]byte{urlFile(t, bad): b}, time.Time{}, time.Time{}
+	if refreshSubs(t.TempDir(), t.TempDir(), nil, subSettings{interval: time.Hour}); !subsFetched.IsZero() {
+		t.Fatal("a failed fetch counts")
+	}
+	subs, subsDue = map[string][]byte{urlFile(t, u): b}, time.Time{}
+	if refreshSubs(t.TempDir(), t.TempDir(), nil, subSettings{interval: time.Hour}); subsFetched.IsZero() {
+		t.Fatal("a whole fetch doesn't count")
+	}
+}
