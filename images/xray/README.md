@@ -683,6 +683,21 @@ subscription, the entrypoint stays as Xray's parent: it passes `SIGTERM` and
   `http` or `https` URL, or a 17th URL, is refused by its number. Every string
   in the outbounds, but their `protocol`, `network`, `security`, `flow`,
   `fingerprint`, `mode`, `tag` and `type`, is redacted from Xray's output.
+- **Early, once, for links that went down.** With `XRAY_METRICS_URL` set
+  as well, the entrypoint reads [Xray's observatory](#links) every 30
+  seconds, and when a subscription's outbound has been down for 3 minutes,
+  having gone down after the subscriptions were last fetched, it fetches
+  them all now rather than at the interval, as a refresh does: the same
+  outbounds restart nothing, and changed ones restart Xray. Links a server
+  changed come back within minutes. One that stays down costs that one fetch,
+  and the next early one waits for a link to go down after it: another
+  link, or one back up and down again. Outbounds the subscriptions don't
+  serve are not counted, and a read that fails is skipped.
+
+  ```text
+  subscription: 2 link(s) down for 3m0s: fetching the subscriptions early, once
+  ```
+
 - **Marked.** With `XRAY_SUBSCRIPTION_MARK` set, every socket the
   subscription's outbounds open carries that firewall mark: it is set as
   each one's `streamSettings.sockopt.mark`, and an XHTTP link's
@@ -1607,7 +1622,7 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_GEOSITE` | unset | `<url> <sha256>`: a [`geosite.dat`](#geodata-from-a-url) fetched in place of the image's. |
 | `XRAY_GATEWAY_INTERVAL` | `1m` | How often a [gateway's agent](#the-agent) fetches its groups' lists. A Go duration, 1s or more. |
 | `XRAY_GATEWAY_STATUS` | `/run/gateway/status.json` | Where the agent writes its status, in a directory 65532 can write: the image's, or a tmpfs on it. |
-| `XRAY_METRICS_URL` | unset | Xray's [metrics](#links) listener, such as `http://127.0.0.1:7893`, that `links` reads. |
+| `XRAY_METRICS_URL` | unset | Xray's [metrics](#links) listener, such as `http://127.0.0.1:7893`, that `links` reads, and with a subscription the [early fetch](#a-subscriptions-outbounds). Unset means no early fetch. |
 | `XRAY_EXIT_PROXY` | unset | The inbound [`location`](#location)'s lookups go through, such as `socks5h://127.0.0.1:7891`. Required by `location`. |
 | `XRAY_EXIT_URL` | `https://api.ipify.org` | What `location` asks for the IPv4 exit's address, or `none`. |
 | `XRAY_EXIT_URL6` | `https://api6.ipify.org` | What `location` asks for the IPv6 exit's address, or `none`. |

@@ -545,3 +545,89 @@ func TestNextKeepsTheSubscriptionsDueTime(t *testing.T) {
 		t.Fatalf("next: %s, want about 10m", d)
 	}
 }
+
+// The early fetch: once per set of links down for linkDown, and again only
+// once a link goes down after that fetch.
+func TestEarlyFetchOncePerNewSetOfDownLinks(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tags := map[string]bool{"dotdash-1": true, "dotdash-relay-1": true, "dotdash-relay-1-hy2": true}
+	up, down := linkStatus{Alive: true, Delay: 90}, linkStatus{}
+	d := linkDowns{}
+	fetched := t0 // the subscriptions' last fetch
+	step := func(at time.Duration, obs map[string]linkStatus, want int) {
+		t.Helper()
+		if n := d.observe(t0.Add(at), obs, tags, fetched); n != want {
+			t.Fatalf("at %s: %d, want %d", at, n, want)
+		}
+		if want > 0 {
+			fetched = t0.Add(at)
+		}
+	}
+	step(time.Minute, map[string]linkStatus{"dotdash-1": down, "dotdash-relay-1": up, "openflux": down}, 0)
+	step(3*time.Minute+59*time.Second, map[string]linkStatus{"dotdash-1": down}, 0)
+	// Down for linkDown: a new set, fetched for once.
+	step(4*time.Minute, map[string]linkStatus{"dotdash-1": down}, 1)
+	step(5*time.Minute, map[string]linkStatus{"dotdash-1": down, "dotdash-relay-1": up}, 0)
+	// A restarted Xray's first read leaves a link out: what was seen holds.
+	step(6*time.Minute, map[string]linkStatus{}, 0)
+	// A link down since after the fetch: the set grew.
+	step(7*time.Minute, map[string]linkStatus{"dotdash-1": down, "dotdash-relay-1": down}, 0)
+	step(10*time.Minute, map[string]linkStatus{"dotdash-1": down, "dotdash-relay-1": down}, 2)
+	step(20*time.Minute, map[string]linkStatus{"dotdash-1": down, "dotdash-relay-1": down}, 0)
+	// Emptied, then filled again.
+	step(21*time.Minute, map[string]linkStatus{"dotdash-1": up, "dotdash-relay-1": up}, 0)
+	step(22*time.Minute, map[string]linkStatus{"dotdash-1": down}, 0)
+	step(25*time.Minute, map[string]linkStatus{"dotdash-1": down}, 1)
+	// A link gone from the subscriptions is forgotten.
+	delete(tags, "dotdash-1")
+	step(26*time.Minute, map[string]linkStatus{"dotdash-1": down}, 0)
+	if _, kept := d["dotdash-1"]; kept {
+		t.Fatal("a link gone from the subscriptions is still watched")
+	}
+}
+
+// Links of one server go down within a probe's minute of each other: the
+// first past linkDown fetches, and the others, down before that fetch, don't.
+// Nor does a link down before a fetch at the interval.
+func TestEarlyFetchSkipsLinksDownBeforeTheLastFetch(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tags := map[string]bool{"dotdash-relay-1": true, "dotdash-relay-1-hy2": true}
+	d := linkDowns{}
+	d.observe(t0, map[string]linkStatus{"dotdash-relay-1": {}}, tags, t0.Add(-time.Hour))
+	d.observe(t0.Add(30*time.Second), map[string]linkStatus{"dotdash-relay-1-hy2": {}}, tags, t0.Add(-time.Hour))
+	if n := d.observe(t0.Add(3*time.Minute), nil, tags, t0.Add(-time.Hour)); n != 1 {
+		t.Fatalf("the first past linkDown: %d", n)
+	}
+	if n := d.observe(t0.Add(3*time.Minute+30*time.Second), nil, tags, t0.Add(3*time.Minute)); n != 0 {
+		t.Fatalf("the second, down before that fetch: %d", n)
+	}
+	e := linkDowns{}
+	e.observe(t0, map[string]linkStatus{"dotdash-relay-1": {}}, tags, t0.Add(-time.Hour))
+	if n := e.observe(t0.Add(4*time.Minute), nil, tags, t0.Add(time.Minute)); n != 0 {
+		t.Fatalf("down before the interval's fetch: %d", n)
+	}
+}
+
+// The early fetch is on only with a subscription and XRAY_METRICS_URL, and
+// watches the subscriptions' tags alone.
+func TestEarlyFetchNeedsASubscriptionAndMetrics(t *testing.T) {
+	t.Cleanup(func() { subs = map[string][]byte{} })
+	subs = map[string][]byte{}
+	t.Setenv("XRAY_METRICS_URL", "http://127.0.0.1:7893")
+	if linkWatch() != nil {
+		t.Fatal("on without a subscription")
+	}
+	subs = map[string][]byte{"/run/secrets/s": []byte(`[{"protocol":"vless","tag":"dotdash-1"},{"protocol":"dns","tag":"dns-out"}]`), "/run/secrets/w": nil}
+	if u := linkWatch(); u == nil || u.String() != "http://127.0.0.1:7893/debug/vars" {
+		t.Fatalf("with both: %v", u)
+	}
+	if tags := subTags(); len(tags) != 2 || !tags["dotdash-1"] || !tags["dns-out"] {
+		t.Fatalf("tags: %v", tags)
+	}
+	for _, v := range []string{"", "127.0.0.1:7893"} {
+		t.Setenv("XRAY_METRICS_URL", v)
+		if linkWatch() != nil {
+			t.Fatalf("on with XRAY_METRICS_URL=%q", v)
+		}
+	}
+}
