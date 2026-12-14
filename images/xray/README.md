@@ -686,8 +686,9 @@ subscription, the entrypoint stays as Xray's parent: it passes `SIGTERM` and
 - **Early, once, for links that went down.** With `XRAY_METRICS_URL` set
   as well, the entrypoint reads [Xray's observatory](#links) every 30
   seconds, and when a subscription's outbound has been down for 3 minutes,
-  having gone down after the subscriptions were last fetched, it fetches
-  them all now rather than at the interval, as a refresh does: the same
+  having gone down after the subscriptions were last fetched (a fetch at
+  the interval that failed doesn't count), it fetches them all now rather
+  than at the interval, as a refresh does: the same
   outbounds restart nothing, and changed ones restart Xray. Links a server
   changed come back within minutes. One that stays down costs that one fetch,
   and the next early one waits for a link to go down after it: another
