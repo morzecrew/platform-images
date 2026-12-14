@@ -3,11 +3,13 @@ package main
 // {"$subscription": path} and the loop that keeps it current: the outbounds
 // of an Xray config a URL serves, as an app's "custom config" subscription
 // does, from the first of the file's URLs to answer, fetched at start and
-// again every XRAY_SUBSCRIPTION_INTERVAL, with Xray restarted on the result
-// when it changed and `xray run -test` passes it.
+// again every XRAY_SUBSCRIPTION_INTERVAL, or early once its links went down,
+// with Xray restarted on the result when it changed and `xray run -test`
+// passes it.
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +38,10 @@ const (
 	subRetry   = 30 * time.Second // between fetches while one has given nothing yet, or only its cache
 	subStop    = 10 * time.Second // for Xray to exit before it is killed
 	subMaxURLs = 16               // the most URLs one file names
+	// The early fetch: a link down this long has missed three of a client's
+	// probes, a minute apart, so it is no moment's loss.
+	linkDown = 3 * time.Minute
+	linkPoll = 30 * time.Second // between reads of the observatory: half a probe's minute
 )
 
 // What each subscription holds now, by the path of the file naming its URLs:
@@ -594,6 +600,14 @@ func supervise(src, run string, extra []string, s subSettings) error {
 	if gw.api != "" {
 		gwC = gwTimer.C
 	}
+	// The observatory's reads, for the early fetch: nil, never ready, while
+	// it is off.
+	var linkReads chan map[string]linkStatus
+	downs := linkDowns{}
+	if u := linkWatch(); u != nil {
+		linkReads = make(chan map[string]linkStatus)
+		go watchLinks(u, linkReads)
+	}
 	// Set while a refresh or a round runs, in the background so a signal is
 	// not held up by a fetch. One runs at a time: each may resolve the source
 	// and rewrite the runtime directory. Till it answers, subs and gw are its
@@ -622,6 +636,18 @@ func supervise(src, run string, extra []string, s subSettings) error {
 			}
 			rounded = make(chan bool, 1)
 			go func(c chan bool) { c <- gatewayRound(src, run, extra) }(rounded)
+		case obs := <-linkReads:
+			// subs and subsDue are a refresh's while it runs: the read after
+			// it is taken instead, so a fetch under way, or due, is not
+			// doubled.
+			if refreshed != nil || !time.Now().Before(subsDue) {
+				continue
+			}
+			if n := downs.observe(time.Now(), obs, subTags(), subsDue.Add(-s.interval)); n > 0 {
+				fmt.Fprintf(os.Stderr, "subscription: %d link(s) down for %s: fetching the subscriptions early, once\n", n, linkDown)
+				subsDue = time.Now()
+				timer.Reset(0)
+			}
 		case restart := <-refreshed:
 			refreshed = nil
 			if restart {
@@ -642,6 +668,81 @@ func supervise(src, run string, extra []string, s subSettings) error {
 			gwTimer.Reset(gwNext())
 		}
 	}
+}
+
+// linkWatch is the metrics listener the early fetch reads: nil, and the
+// early fetch off, without a subscription or XRAY_METRICS_URL.
+func linkWatch() *url.URL {
+	if len(subs) == 0 || img.Get("XRAY_METRICS_URL") == "" {
+		return nil
+	}
+	u, err := metricsURL()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "subscription: %v: no early fetch\n", err)
+	}
+	return u
+}
+
+// watchLinks sends Xray's observatory to c every linkPoll. A read that fails,
+// as while Xray restarts or before it listens, sends nothing.
+func watchLinks(u *url.URL, c chan<- map[string]linkStatus) {
+	for range time.Tick(linkPoll) {
+		if obs, err := observatory(u); err == nil {
+			c <- obs
+		}
+	}
+}
+
+// subTags is the tags of the subscriptions' outbounds: the links the early
+// fetch watches, whatever else the observatory probes.
+func subTags() map[string]bool {
+	tags := map[string]bool{}
+	for _, b := range subs {
+		var outs []struct {
+			Tag string `json:"tag"`
+		}
+		_ = json.Unmarshal(b, &outs)
+		for _, o := range outs {
+			tags[o.Tag] = true
+		}
+	}
+	return tags
+}
+
+// linkDowns is when each subscription link was first seen down, since it was
+// last seen up.
+type linkDowns map[string]time.Time
+
+// observe takes one read of the observatory and returns how many of the
+// subscriptions' links (tags) are down for linkDown, when one of them went
+// down after the subscriptions were last fetched, and 0 otherwise. So a set of
+// links that stays down is fetched early for once, by whichever crossed
+// linkDown first, and again only once a link goes down after that fetch: one
+// added, or one back up and down again. A link the read leaves out, as before
+// a restarted Xray's first probe, keeps what was seen of it.
+func (d linkDowns) observe(now time.Time, obs map[string]linkStatus, tags map[string]bool, fetched time.Time) int {
+	maps.DeleteFunc(d, func(t string, _ time.Time) bool { return !tags[t] })
+	for k, s := range obs {
+		t := cmp.Or(s.Tag, k)
+		switch {
+		case !tags[t]:
+		case s.Alive:
+			delete(d, t)
+		case d[t].IsZero():
+			d[t] = now
+		}
+	}
+	n, fresh := 0, false
+	for _, since := range d {
+		if now.Sub(since) >= linkDown {
+			n++
+			fresh = fresh || since.After(fetched)
+		}
+	}
+	if !fresh {
+		return 0
+	}
+	return n
 }
 
 // exitCode is Xray's exit status as a shell gives it: 128+n after signal n.

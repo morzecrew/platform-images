@@ -11,6 +11,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,44 +34,59 @@ type linkStatus struct {
 }
 
 func linksCmd(w io.Writer) int {
+	u, err := metricsURL()
+	if err != nil {
+		fmt.Fprintln(w, "links:", err)
+		return 1
+	}
+	obs, err := observatory(u)
+	if err != nil {
+		fmt.Fprintln(w, "links:", err)
+		return 1
+	}
+	if len(obs) == 0 {
+		fmt.Fprintln(w, "links: no outbound probed yet: is an observatory in the config, and has a minute passed since Xray started?")
+		return 1
+	}
+	writeLinks(w, obs)
+	return 0
+}
+
+// metricsURL is /debug/vars at XRAY_METRICS_URL, Xray's metrics listener.
+func metricsURL() (*url.URL, error) {
 	base := img.Get("XRAY_METRICS_URL")
 	if base == "" {
-		fmt.Fprintln(w, "links: XRAY_METRICS_URL is unset: set it to Xray's metrics listener, such as http://127.0.0.1:7893")
-		return 1
+		return nil, errors.New("XRAY_METRICS_URL is unset: set it to Xray's metrics listener, such as http://127.0.0.1:7893")
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		fmt.Fprintln(w, "links: XRAY_METRICS_URL is not an http:// or https:// URL")
-		return 1
+		return nil, errors.New("XRAY_METRICS_URL is not an http:// or https:// URL")
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/") + "/debug/vars"
 	u.RawPath = ""
-	// Shown masks a password and query values in what is printed.
+	return u, nil
+}
+
+// observatory reads the "observatory" of /debug/vars at u. Its errors show u
+// with a password and query values masked.
+func observatory(u *url.URL) (map[string]linkStatus, error) {
 	shown := envconf.Shown(u)
 	c := &http.Client{Timeout: 5 * time.Second}
 	resp, err := c.Get(u.String())
 	if err != nil {
-		fmt.Fprintf(w, "links: cannot read Xray's metrics at %s (%v): is Xray running, with \"metrics\" listening there?\n", shown, envconf.Cause(err))
-		return 1
+		return nil, fmt.Errorf("cannot read Xray's metrics at %s (%v): is Xray running, with \"metrics\" listening there?", shown, envconf.Cause(err))
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s answered %s", shown, resp.Status)
+	}
 	var vars struct {
 		Observatory map[string]linkStatus `json:"observatory"`
 	}
-	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(w, "links: %s answered %s\n", shown, resp.Status)
-		return 1
-	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&vars); err != nil {
-		fmt.Fprintf(w, "links: %s is not Xray's metrics: %v\n", shown, err)
-		return 1
+		return nil, fmt.Errorf("%s is not Xray's metrics: %v", shown, err)
 	}
-	if len(vars.Observatory) == 0 {
-		fmt.Fprintln(w, "links: no outbound probed yet: is an observatory in the config, and has a minute passed since Xray started?")
-		return 1
-	}
-	writeLinks(w, vars.Observatory)
-	return 0
+	return vars.Observatory, nil
 }
 
 func writeLinks(w io.Writer, obs map[string]linkStatus) {
