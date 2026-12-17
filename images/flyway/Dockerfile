@@ -3,7 +3,7 @@
 # ....................... #
 
 # renovate: datasource=docker depName=flyway/flyway versioning=docker
-ARG FLYWAY_VERSION=13.14
+ARG FLYWAY_VERSION=13.15
 FROM flyway/flyway:${FLYWAY_VERSION}-alpine
 
 # renovate: datasource=maven depName=org.postgresql:postgresql
