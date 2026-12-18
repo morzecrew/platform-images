@@ -9,7 +9,7 @@
 # .github/scripts/arg-defaults.sh fails the build if it drifts from the bake
 # (Spec 0002 row 1).
 # renovate: datasource=docker depName=edoburu/pgbouncer versioning=docker
-ARG PGBOUNCER_IMAGE_TAG=v1.26.1-p0
+ARG PGBOUNCER_IMAGE_TAG=v1.26.2-p0
 
 # Alpine, so the shared POSIX-sh helper runs unmodified with no added bash
 # (Spec 0001 row 17).
