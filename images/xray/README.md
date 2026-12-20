@@ -5,7 +5,7 @@ on distroless, a read-only root, secrets read from files that its JSON config
 references, and a healthcheck that sends a request out through Xray itself.
 
 The binary is built here from the release tag's source, with upstream's Go
-and flags and one patch ([Patches](#patches)). The geodata is upstream's,
+and flags and its patches ([Patches](#patches)). The geodata is upstream's,
 copied unchanged out of `ghcr.io/xtls/xray-core` pinned by digest; [`XRAY_GEOIP` and
 `XRAY_GEOSITE`](#geodata-from-a-url) fetch other geodata at run time. The image adds one static Go binary,
 `/usr/local/bin/xray-entrypoint`, which is the entrypoint. There is no shell.
@@ -1695,6 +1695,7 @@ upstream builds its image (its `.github/docker/Dockerfile`: the same flags, on
 | --- | --- |
 | [`01-reality-rst.patch`](patches/01-reality-rst.patch) | REALITY passes its target's TCP reset on to the client, as the target sent it. In `github.com/xtls/reality`, as of the version 26.11.9 vendors. |
 | [`02-freedom-dokodemo-rst.patch`](patches/02-freedom-dokodemo-rst.patch) | The same for a `dokodemo-door` handing TCP on through a `freedom` outbound, as a gate in front of REALITY does: a reset from the destination reaches the client as a reset. |
+| [`03-unix-socket-stale.patch`](patches/03-unix-socket-stale.patch) | An inbound listening on a Unix socket takes over a socket file nothing listens on, one a killed Xray left, where the bind failed on it until the file was removed. A socket that still answers a connection stays, whoever holds it, and so does anything at the path that isn't a socket: the bind fails on them as before. The lock file (`<path>.lock`) now stays when Xray releases it, so every Xray locks the same inode and no two can hold the lock for one path. |
 
 ## Versions
 

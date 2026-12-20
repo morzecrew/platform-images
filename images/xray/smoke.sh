@@ -51,7 +51,7 @@ cleanup() {
 	# One name a call: given a name that does not exist, podman 4.9 removes
 	# none of the others and still exits 0.
 	local ctr
-	for ctr in "${CTR}" "${CTR}-refusal" "${CTR}-kx" "${CTR}-target"; do
+	for ctr in "${CTR}" "${CTR}-refusal" "${CTR}-kx" "${CTR}-target" "${CTR}-uds" "${CTR}-uds2"; do
 		"${ENGINE}" rm -f "${ctr}" >/dev/null 2>&1 || true
 	done
 	[ -z "${HTTPD_PID}" ] || kill "${HTTPD_PID}" 2>/dev/null || true
@@ -1251,5 +1251,58 @@ echo "ok: xray tls ping negotiates X25519MLKEM768 with a TLS inbound"
 [ "$(via "${KX_PROBE_PORT}")" = 200 ] || fail "the chrome client did not get through REALITY to the target"
 expect_in "the REALITY session uses X25519MLKEM768, the group its target chose" \
 	"$("${ENGINE}" logs "${CTR}-kx" 2>&1)" "is using X25519MLKEM768 for TLS' communication: true"
+
+# A Unix socket a killed Xray left (patches/03-unix-socket-stale.patch): the
+# next Xray to listen there takes the address over, where it failed on the
+# file for good.
+mkdir -p "${WORK}/uds" "${WORK}/sock"
+cat >"${WORK}/uds/10-xray.json" <<-EOF
+	{
+	  "inbounds": [{"tag": "uds", "listen": "/sock/x.sock", "protocol": "vless",
+	                "settings": {"clients": [{"id": "${kx_id}"}], "decryption": "none"},
+	                "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": "/x"}}}],
+	  "outbounds": [{"protocol": "freedom"}]
+	}
+EOF
+for run in first second; do
+	"${ENGINE}" run -d --name "${CTR}-uds" "${RUN_ARGS[@]}" --read-only --tmpfs /run/xray:rw,mode=1777 \
+		-v "${WORK}/uds:/etc/xray:ro" -v "${WORK}/sock:/sock" "${IMAGE}" >/dev/null
+	logs=""
+	for _ in $(seq 1 30); do
+		logs="$("${ENGINE}" logs "${CTR}-uds" 2>&1)"
+		case "${logs}" in *"Xray ${VERSION} started"* | *"Failed to start"*) break ;; esac
+		sleep 1
+	done
+	expect_in "the ${run} Xray listens on the Unix socket" "${logs}" "Xray ${VERSION} started"
+	[ -S "${WORK}/sock/x.sock" ] || fail "the ${run} Xray made no socket at /sock/x.sock"
+	"${ENGINE}" kill -s KILL "${CTR}-uds" >/dev/null
+	"${ENGINE}" rm -f "${CTR}-uds" >/dev/null
+	[ -S "${WORK}/sock/x.sock" ] || fail "a killed Xray left no socket behind, so this checks nothing"
+done
+echo "ok: an Xray listens on a Unix socket a killed one left behind"
+
+# A live socket stays. With its lock file gone (the lock the patch would
+# otherwise lean on), a second Xray finds the first one's socket answering, so
+# it leaves it, and its bind fails as before; a socket taken over would have
+# let the second one start.
+"${ENGINE}" run -d --name "${CTR}-uds" "${RUN_ARGS[@]}" --read-only --tmpfs /run/xray:rw,mode=1777 \
+	-v "${WORK}/uds:/etc/xray:ro" -v "${WORK}/sock:/sock" "${IMAGE}" >/dev/null
+for _ in $(seq 1 30); do
+	case "$("${ENGINE}" logs "${CTR}-uds" 2>&1)" in *"Xray ${VERSION} started"*) break ;; esac
+	sleep 1
+done
+rm -f "${WORK}/sock/x.sock.lock"
+"${ENGINE}" run -d --name "${CTR}-uds2" "${RUN_ARGS[@]}" --read-only --tmpfs /run/xray:rw,mode=1777 \
+	-v "${WORK}/uds:/etc/xray:ro" -v "${WORK}/sock:/sock" "${IMAGE}" >/dev/null
+logs=""
+for _ in $(seq 1 30); do
+	logs="$("${ENGINE}" logs "${CTR}-uds2" 2>&1)"
+	case "${logs}" in *"Xray ${VERSION} started"* | *"address already in use"*) break ;; esac
+	sleep 1
+done
+expect_in "a second Xray leaves a live socket and fails its bind" "${logs}" "address already in use"
+expect_in "the first Xray is still running" "$("${ENGINE}" logs "${CTR}-uds" 2>&1)" "Xray ${VERSION} started"
+"${ENGINE}" rm -f "${CTR}-uds" "${CTR}-uds2" >/dev/null
+echo "ok: an Xray leaves a Unix socket that still answers"
 
 echo "PASS: xray smoke (${IMAGE})"
