@@ -1695,7 +1695,7 @@ upstream builds its image (its `.github/docker/Dockerfile`: the same flags, on
 | --- | --- |
 | [`01-reality-rst.patch`](patches/01-reality-rst.patch) | REALITY passes its target's TCP reset on to the client, as the target sent it. In `github.com/xtls/reality`, as of the version 26.11.9 vendors. |
 | [`02-freedom-dokodemo-rst.patch`](patches/02-freedom-dokodemo-rst.patch) | The same for a `dokodemo-door` handing TCP on through a `freedom` outbound, as a gate in front of REALITY does: a reset from the destination reaches the client as a reset. |
-| [`03-unix-socket-stale.patch`](patches/03-unix-socket-stale.patch) | An inbound listening on a Unix socket takes over the socket file a killed Xray left there, under the lock it holds for that path, where the bind failed on it until the file was removed. Anything but a socket at the path still fails the bind. |
+| [`03-unix-socket-stale.patch`](patches/03-unix-socket-stale.patch) | An inbound listening on a Unix socket takes over a socket file nothing listens on, one a killed Xray left, where the bind failed on it until the file was removed. A socket that still answers a connection stays, whoever holds it, and so does anything at the path that isn't a socket: the bind fails on them as before. |
 
 ## Versions
 

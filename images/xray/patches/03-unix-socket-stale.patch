@@ -1,19 +1,36 @@
 diff --git a/transport/internet/system_listener.go b/transport/internet/system_listener.go
-index b651796..e5e96ad 100644
+index b651796..1e82c95 100644
 --- a/transport/internet/system_listener.go
 +++ b/transport/internet/system_listener.go
-@@ -145,6 +145,16 @@ func (dl *DefaultListener) Listen(ctx context.Context, addr net.Addr, sockopt *S
+@@ -2,6 +2,7 @@ package internet
+ 
+ import (
+ 	"context"
++	goerrors "errors"
+ 	"os"
+ 	"runtime"
+ 	"strconv"
+@@ -145,6 +146,25 @@ func (dl *DefaultListener) Listen(ctx context.Context, addr net.Addr, sockopt *S
  			if err := locker.Acquire(); err != nil {
  				return nil, err
  			}
-+			// Under the lock no other Xray listens here, so a socket file at
-+			// the address is one a killed Xray left, on which the bind would
-+			// fail until something else removed it. Anything but a socket
-+			// stays, and the bind fails on it as before.
++			// A socket file nothing listens on, one a killed process left,
++			// would fail the bind until something removed it. Only a socket
++			// that refuses a connection is removed: a live one, this Xray's
++			// predecessor still closing or another program's, accepts it and
++			// stays, and the bind fails on it as before, as it does on anything
++			// at the path that isn't a socket. The probe, not the lock, decides:
++			// a listener that closes unlinks its file before it stops
++			// accepting, so a refusing socket file has no listener behind it.
 +			if fi, err := os.Lstat(address); err == nil && fi.Mode()&os.ModeSocket != 0 {
-+				if err := os.Remove(address); err != nil {
-+					locker.Release()
-+					return nil, errors.New("failed to remove the stale socket ", address).Base(err)
++				d := net.Dialer{Timeout: time.Second}
++				if c, err := d.Dial("unix", address); err == nil {
++					c.Close()
++				} else if goerrors.Is(err, syscall.ECONNREFUSED) {
++					if err := os.Remove(address); err != nil && !os.IsNotExist(err) {
++						locker.Release()
++						return nil, errors.New("failed to remove the stale socket ", address).Base(err)
++					}
 +				}
 +			}
  
