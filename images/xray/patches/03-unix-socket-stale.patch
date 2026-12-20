@@ -1,3 +1,19 @@
+diff --git a/transport/internet/filelocker_other.go b/transport/internet/filelocker_other.go
+index 36d937c..899f4df 100644
+--- a/transport/internet/filelocker_other.go
++++ b/transport/internet/filelocker_other.go
+@@ -33,7 +33,8 @@ func (fl *FileLocker) Release() {
+ 	if err := fl.file.Close(); err != nil {
+ 		errors.LogInfoInner(context.Background(), err, "failed to close file: ", fl.path)
+ 	}
+-	if err := os.Remove(fl.path); err != nil {
+-		errors.LogInfoInner(context.Background(), err, "failed to remove file: ", fl.path)
+-	}
++	// The lock file stays: removing it let an Xray waiting on its inode and
++	// one that created a new file each hold "the" lock, so both could treat
++	// the same socket path as theirs. A file left behind costs nothing; the
++	// next Acquire opens the same inode.
+ }
 diff --git a/transport/internet/system_listener.go b/transport/internet/system_listener.go
 index b651796..1e82c95 100644
 --- a/transport/internet/system_listener.go
