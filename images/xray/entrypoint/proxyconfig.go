@@ -44,9 +44,10 @@ For other devices: %[2]smorzer config set listen=0.0.0.0, then run this again.
 	host := listen
 	if len(args) == 2 {
 		host = args[1]
-	} else if listen == "0.0.0.0" {
+	} else if listen == "0.0.0.0" || listen == "::" {
 		host = "<this machine's address>"
 	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	b, err := os.ReadFile(img.Get("XRAY_PROXY_PASSWORD_FILE"))
 	if err != nil {
 		fmt.Fprintln(stderr, "proxy-config: XRAY_PROXY_PASSWORD_FILE:", err)
@@ -66,7 +67,8 @@ Or, for an app that asks for them apart: server %[3]s, port %[4]s,
 username %[1]s, password %[2]s.
 
 A new password, which every device then needs:
-%[5]smorzer secret rotate proxy_password, then run this again.
+%[5]smorzer secret rotate proxy_password
+Then run this again.
 `, user, pass, host, port, admin, at)
 	return 0
 }

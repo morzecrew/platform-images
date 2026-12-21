@@ -37,7 +37,7 @@ func TestProxyConfig(t *testing.T) {
 	code, out, _ = run("0.0.0.0", "print", "192.0.2.10")
 	if code != 0 || !strings.Contains(out, "socks5h://dotdash:s3cret@192.0.2.10:7890\nhttp://dotdash:s3cret@192.0.2.10:7890\n") ||
 		!strings.Contains(out, "server 192.0.2.10, port 7890,\nusername dotdash, password s3cret.") ||
-		!strings.HasSuffix(out, ":\n"+admin+"morzer secret rotate proxy_password, then run this again.\n") {
+		!strings.HasSuffix(out, ":\n"+admin+"morzer secret rotate proxy_password\nThen run this again.\n") {
 		t.Errorf("0.0.0.0 with an address: %d\n%s", code, out)
 	}
 	if _, out, _ = run("0.0.0.0", "print"); !strings.Contains(out, "@<this machine's address>:7890") {
@@ -46,9 +46,14 @@ func TestProxyConfig(t *testing.T) {
 	if _, out, _ = run("192.0.2.20", "print"); !strings.Contains(out, "@192.0.2.20:7890") {
 		t.Errorf("one address:\n%s", out)
 	}
-	if _, out, _ = run("::", "print", "2001:db8::10"); !strings.Contains(out, "@[2001:db8::10]:7890\n") ||
-		!strings.Contains(out, "server 2001:db8::10, port 7890") {
-		t.Errorf("IPv6:\n%s", out)
+	for _, addr := range []string{"2001:db8::10", "[2001:db8::10]"} {
+		if _, out, _ = run("::", "print", addr); !strings.Contains(out, "@[2001:db8::10]:7890\n") ||
+			!strings.Contains(out, "server 2001:db8::10, port 7890") {
+			t.Errorf("IPv6 %s:\n%s", addr, out)
+		}
+	}
+	if _, out, _ = run("::", "print"); !strings.Contains(out, "@<this machine's address>:7890") {
+		t.Errorf(":: alone:\n%s", out)
 	}
 	if code, _, errw := run("127.0.0.1"); code != 2 || !strings.Contains(errw, "usage") {
 		t.Errorf("no print: %d %s", code, errw)
