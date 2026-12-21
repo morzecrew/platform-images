@@ -267,7 +267,8 @@ func TestSubscriptionMarksEverySocket(t *testing.T) {
 
 func TestSubscriptionFallsBackToTheCacheThenToNothing(t *testing.T) {
 	subs = map[string][]byte{}
-	t.Setenv("XRAY_SUBSCRIPTION_CACHE", t.TempDir())
+	// Made, when missing, by the first write.
+	t.Setenv("XRAY_SUBSCRIPTION_CACHE", filepath.Join(t.TempDir(), "cache"))
 	_, u, _ := subServer(t, 200, subConfig)
 	f := urlFile(t, u)
 	if _, err := subscription(f); err != nil {

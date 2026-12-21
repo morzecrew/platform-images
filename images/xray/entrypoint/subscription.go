@@ -509,8 +509,12 @@ func writeCaches() {
 }
 
 // replaceFile writes p whole or not at all: a temporary file beside it,
-// renamed over it.
+// renamed over it. Its directory is made when missing, as a native service's
+// is on Windows, inside the one folder it may write (README.md, "On Windows").
 func replaceFile(p string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(p), ".subscription-*")
 	if err != nil {
 		return err
