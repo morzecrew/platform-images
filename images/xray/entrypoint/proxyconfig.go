@@ -53,15 +53,20 @@ For other devices: %[2]smorzer config set listen=0.0.0.0, then run this again.
 		return 1
 	}
 	pass := strings.TrimRight(string(b), "\r\n")
+	// An IPv6 address in brackets in a URL.
+	at := host + ":" + port
+	if strings.Contains(host, ":") {
+		at = "[" + host + "]:" + port
+	}
 	fmt.Fprintf(stdout, `For devices on the network (as secret as a password):
-socks5h://%[1]s:%[2]s@%[3]s:%[4]s
-http://%[1]s:%[2]s@%[3]s:%[4]s
+socks5h://%[1]s:%[2]s@%[6]s
+http://%[1]s:%[2]s@%[6]s
 
 Or, for an app that asks for them apart: server %[3]s, port %[4]s,
 username %[1]s, password %[2]s.
 
-A new password, which every device then needs: %[5]smorzer secret rotate
-proxy_password, then run this again.
-`, user, pass, host, port, admin)
+A new password, which every device then needs:
+%[5]smorzer secret rotate proxy_password, then run this again.
+`, user, pass, host, port, admin, at)
 	return 0
 }

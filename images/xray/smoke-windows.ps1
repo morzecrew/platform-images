@@ -82,9 +82,10 @@ try {
     Pass 'the healthcheck sees Xray running, and probes through it'
 }
 finally {
-    if ($entry -and -not $entry.HasExited) {
+    # Xray too when the entrypoint is gone, so nothing keeps the port.
+    if ($entry) {
         Get-CimInstance Win32_Process -Filter "ParentProcessId = $($entry.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        Stop-Process -Id $entry.Id -Force -ErrorAction SilentlyContinue
+        if (-not $entry.HasExited) { Stop-Process -Id $entry.Id -Force -ErrorAction SilentlyContinue }
     }
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }

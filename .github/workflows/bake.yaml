@@ -414,6 +414,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           go vet ./... github.com/morzecrew/platform-images/shared/go/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -v -run 'Windows|ProxyConfig' ./... github.com/morzecrew/platform-images/shared/go/...
 
       - name: Collect the windows manifest

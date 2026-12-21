@@ -137,13 +137,18 @@ func icuZone(p *syscall.LazyProc, id []uint16, region bool) string {
 		return ""
 	}
 	out := make([]uint16, 128)
-	var status int32                                                // U_ZERO_ERROR; a failure is above it
-	args := []uintptr{uintptr(unsafe.Pointer(&id[0])), ^uintptr(0)} // NUL-terminated: length -1
+	var status int32 // U_ZERO_ERROR; a failure is above it
+	// Each pointer converted in Call's own argument list, which keeps what it
+	// points at alive and in place for the call; id is NUL-terminated, so its
+	// length is -1.
+	var n uintptr
 	if region {
-		args = append(args, 0)
+		n, _, _ = p.Call(uintptr(unsafe.Pointer(&id[0])), ^uintptr(0), 0,
+			uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), uintptr(unsafe.Pointer(&status)))
+	} else {
+		n, _, _ = p.Call(uintptr(unsafe.Pointer(&id[0])), ^uintptr(0),
+			uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), uintptr(unsafe.Pointer(&status)))
 	}
-	args = append(args, uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), uintptr(unsafe.Pointer(&status)))
-	n, _, _ := p.Call(args...)
 	if status > 0 || int32(n) <= 0 || int(int32(n)) >= len(out) {
 		return ""
 	}
