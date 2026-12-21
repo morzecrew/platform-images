@@ -9,8 +9,9 @@ and flags and its patches ([Patches](#patches)). The geodata is upstream's,
 copied unchanged out of `ghcr.io/xtls/xray-core` pinned by digest; [`XRAY_GEOIP` and
 `XRAY_GEOSITE`](#geodata-from-a-url) fetch other geodata at run time. The image adds one static Go binary,
 `/usr/local/bin/xray-entrypoint`, which is the entrypoint. There is no shell.
-Beside the Linux images, the index holds the same files built for macOS, for a
-service that runs them natively ([On a Mac](#on-a-mac)).
+Beside the Linux images, the index holds the same files built for macOS and
+Windows, for a service that runs them natively ([On a Mac](#on-a-mac), [On
+Windows](#on-windows)).
 
 | | |
 |---|---|
@@ -1478,7 +1479,9 @@ Changed          nothing
   not followed.
 - **The exit's place is estimated**: it is the lookup service's view of the
   address.
-- **The host's timezone** is `/etc/localtime`'s rules, under
+- **The host's timezone** on Windows is the one its clock keeps, named by
+  its IANA name through Windows' ICU (Windows 10 1903 and later), else
+  unnamed and still compared. Elsewhere it is `/etc/localtime`'s rules, under
   `XRAY_HOST_ROOT`. Its name is the link's target under `zoneinfo/`, or, for
   a plain file, the file under `/usr/share/zoneinfo` with the same bytes;
   without either, it is unnamed and still compared. A link that names a zone
@@ -1489,14 +1492,15 @@ Changed          nothing
 - **The locale** is reported, not compared. On Linux it is `LANG` from
   `/etc/locale.conf` or `/etc/default/locale`, the system's default. On a
   Mac it is the console user's `AppleLocale` and `AppleLanguages`, read as
-  that user, which needs root.
+  that user, which needs root. On Windows it is the system's default locale.
 - **The comparison**, per exit with a timezone: `same clock` when both zones
   give the same UTC offset at every hour of the next 365 days, which holds
   for aliases, `same now` when they agree only now, `different` otherwise.
   `Exits: mixed` says the IPv4 and IPv6 exits' zones keep different clocks.
 - **To match** names the IPv4 exit's zone, else the IPv6 one's, in
-  `timedatectl` on Linux and `systemsetup` on a Mac, unless the host keeps
-  its clock already.
+  `timedatectl` on Linux, `systemsetup` on a Mac and `Set-TimeZone` on
+  Windows, unless the host keeps its clock already. On Windows it is left
+  out when ICU names no Windows zone for it.
 
 `--json` prints the same as one object:
 
@@ -1521,6 +1525,18 @@ address came but its details did not; the host, `timezone_error`,
 It exits 0 whenever it reported, unknown parts included, and 1, saying why,
 when `XRAY_EXIT_PROXY` is not a proxy URL or a lookup URL is neither
 `https` nor `none`.
+
+## Proxy settings
+
+`xray-entrypoint proxy-config print [address]` prints what a device needs to
+use a proxy port of this Xray: a SOCKS5 and an HTTP proxy URL, for
+`XRAY_PROXY_PORT` on `XRAY_PROXY_LISTEN`. On `127.0.0.1` the port is for this
+machine alone and asks for nothing. Otherwise each URL carries
+`XRAY_PROXY_USER` and the password in `XRAY_PROXY_PASSWORD_FILE`, so the
+output is as secret as the password; on `0.0.0.0` the host is `address`, or
+a placeholder without it. It is the client's own `tasks/proxy-config.sh`, for
+a native service on Windows, where no shell runs it. It exits 2 on other
+arguments, and 1 when a setting is unset or the password cannot be read.
 
 ## On a Mac
 
@@ -1602,6 +1618,43 @@ by a `kill -9` too, and the network's resolver is back.
   changes is the service's call. On Linux it is an unknown name, with a
   warning.
 
+## On Windows
+
+The index holds a `windows/amd64` manifest too, for a Windows service that
+runs Xray natively, such as morzer's `scm` runtime. It is marked a native
+payload as the darwin one is, and its files are at its root, where a service
+unpacks them:
+
+| Path | |
+|---|---|
+| `/xray.exe` | the same Xray, patches and flags, built for windows/amd64 |
+| `/xray-entrypoint.exe` | the entrypoint, built for windows/amd64 |
+| `/wintun.dll` | [Wintun](https://www.wintun.net/)'s amd64 DLL, which Xray's tun inbound loads from beside itself |
+| `/wintun-LICENSE.txt` | Wintun's licence |
+| `/geoip.dat`, `/geosite.dat` | upstream's geodata, as in the Linux image |
+
+It sets no user, environment or entrypoint: the service sets its own. Its
+provenance and SBOM are attached as for the Linux images.
+
+- **Wintun** is the prebuilt, WireGuard-signed DLL from the official release,
+  unmodified, as its licence allows it to be shipped: beside software that
+  uses it through its API alone, as Xray does, with the licence beside it.
+  The tun inbound itself needs Administrator rights.
+- **Unpacked anywhere.** The entrypoint runs the `xray.exe` beside it, and
+  Xray reads its geodata from beside itself. With [`XRAY_GEOIP` or
+  `XRAY_GEOSITE`](#geodata-from-a-url), the files are copied, not linked:
+  a symlink needs a privilege a service's account lacks.
+- **Xray is a child.** Windows has no exec, so the entrypoint starts Xray
+  in a process group of its own and waits on it. Stopped, it sends Xray
+  Ctrl+Break, which Xray takes as an interrupt, and kills it 10 seconds
+  later if it is still there; so does a restart on a new subscription.
+  The service's own Ctrl+Break reaches the entrypoint, which then stops Xray
+  the same way.
+- **The healthcheck** asks Windows whether `xray.exe` from beside the
+  entrypoint runs, as it reads `/proc` on Linux.
+- **The directories.** Set `XRAY_SOURCE_DIR`, and `XRAY_RUNTIME_DIR` to a
+  directory the service's account may write.
+
 ## Environment
 
 | Variable | Default | |
@@ -1618,7 +1671,7 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_SUBSCRIPTION_PROXY` | unset | A `socks5://`, `socks5h://` or `http://` inbound of this Xray a subscription, and pinned geodata, is fetched through, directly when that gets no body (a subscription refused for what it holds is not fetched again directly). No login. Unset means directly. |
 | `XRAY_SUBSCRIPTION_PIN` | unset | Pins as `subscription-pin` prints them, separated by spaces, commas or newlines: a [subscription](#a-signed-subscription) is taken only signed by one of their keys. Unset means none is checked. |
 | `XRAY_SUBSCRIPTION_MARK` | unset | A firewall mark, from 1 to 2147483647, decimal (a leading 0 is not octal) or `0x` hex, that every socket a [subscription](#a-subscriptions-outbounds)'s outbounds open carries. Unset means none is set. |
-| `XRAY_SUBSCRIPTION_CACHE` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where each subscription's last accepted outbounds are kept, for a start while its URL is unreachable, such as `/var/lib/xray` with a volume on it: the image's is empty and 65532's, so a new volume there is writable. Unset means none. |
+| `XRAY_SUBSCRIPTION_CACHE` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where each subscription's last accepted outbounds are kept, for a start while its URL is unreachable, such as `/var/lib/xray` with a volume on it: the image's is empty and 65532's, so a new volume there is writable. Made on the first write when missing. Unset means none. |
 | `XRAY_GEOIP` | unset | `<url> <sha256>`: a [`geoip.dat`](#geodata-from-a-url) fetched in place of the image's. |
 | `XRAY_GEOSITE` | unset | `<url> <sha256>`: a [`geosite.dat`](#geodata-from-a-url) fetched in place of the image's. |
 | `XRAY_GATEWAY_INTERVAL` | `1m` | How often a [gateway's agent](#the-agent) fetches its groups' lists. A Go duration, 1s or more. |
@@ -1628,7 +1681,11 @@ by a `kill -9` too, and the network's resolver is back.
 | `XRAY_EXIT_URL` | `https://api.ipify.org` | What `location` asks for the IPv4 exit's address, or `none`. |
 | `XRAY_EXIT_URL6` | `https://api6.ipify.org` | What `location` asks for the IPv6 exit's address, or `none`. |
 | `XRAY_EXIT_INFO_URL` | `https://ipinfo.io` | What `location` asks, as `<url>/<address>/json`, for an exit's place and timezone, or `none`. |
-| `XRAY_HOST_ROOT` | `/` | Where the host's `/etc` and `/usr/share` are, for `location`'s timezone and locale: `/host` with them mounted at `/host/etc` and `/host/usr/share`. |
+| `XRAY_HOST_ROOT` | `/` | Where the host's `/etc` and `/usr/share` are, for `location`'s timezone and locale: `/host` with them mounted at `/host/etc` and `/host/usr/share`. Not read on Windows. |
+| `XRAY_PROXY_LISTEN` | unset | The address a proxy port listens on, for [`proxy-config`](#proxy-settings). Required by it. |
+| `XRAY_PROXY_PORT` | unset | That port. Required by `proxy-config`. |
+| `XRAY_PROXY_USER` | unset | Its login's user. Required by `proxy-config`. |
+| `XRAY_PROXY_PASSWORD_FILE` | unset | The file holding that login's password, read by `proxy-config` when the port is not on `127.0.0.1`. |
 | `XRAY_GEODATA_DIR` | unset | A writable directory, outside `XRAY_SOURCE_DIR` and `XRAY_RUNTIME_DIR`, where fetched geodata is kept, such as `/var/lib/xray/geodata` with a volume on `/var/lib/xray`. Needed by `XRAY_GEOIP` and `XRAY_GEOSITE`. |
 | `XRAY_TUN_SYSTEM_DNS` | unset | macOS only: `1` makes the tun inbound's gateway the [system resolver](#the-system-resolver) while Xray runs. |
 | `XRAY_TUN_SYSTEM_DNS_SPLIT` | unset | macOS only, with `XRAY_TUN_SYSTEM_DNS`: `<domain>=<address>` pairs whose names go to that address instead, such as `ts.net=100.100.100.100`. |
@@ -1672,7 +1729,7 @@ and in the healthcheck's output.
 
 Any first argument other than `run`, `healthcheck`, `fetch`, `dial`,
 `vless-encryption`, `reality-password`, `relay-id`, `hysteria2-pin`,
-`hysteria2-auth`, `gateway-status`, `links` or `location` goes straight to `xray`, so
+`hysteria2-auth`, `gateway-status`, `links`, `location` or `proxy-config` goes straight to `xray`, so
 upstream's tools work:
 
 ```sh
@@ -1733,13 +1790,19 @@ docker buildx imagetools inspect ghcr.io/xtls/xray-core:<version> \
 The distroless base is not pinned, so the weekly rebuild brings its CA bundle
 and tzdata current.
 
+`WINTUN_VERSION` and `WINTUN_SHA256` pin the zip
+[wintun.net](https://www.wintun.net/) publishes the windows manifest's
+`wintun.dll` in, by the sha256 it lists beside it. Renovate does not track
+them; a new release is moved by hand, both values at once, in
+`docker-bake.hcl` and as the Dockerfile's defaults.
+
 ## Layout
 
 - `Dockerfile`: the upstream release pinned by digest, xray built from its
   tag's source with `patches/` in place of the release's own, the entrypoint
-  build (its tests run there), and the distroless runtime, or for darwin a
-  stage from scratch with the same files. The build stages run on the
-  builder and cross-compile.
+  build (its tests run there), and the distroless runtime, or for darwin or
+  windows a stage from scratch with the same files, and Wintun's for
+  windows. The build stages run on the builder and cross-compile.
 - `patches/`: see [Patches](#patches).
 - `entrypoint/`: `xray-entrypoint`, standard library only, and its tests,
   which cover every seed, client list, proxy and accounts refusal above, and each way
@@ -1773,6 +1836,12 @@ and tzdata current.
   seed's certificate for another name, does not; then `smoke-gateway.sh`.
 - `entrypoint/macos_darwin.go`: what the entrypoint does on a Mac, [On a
   Mac](#on-a-mac); `macos_other.go` holds its no-ops elsewhere.
+- `entrypoint/windows.go`: what the entrypoint does on Windows, [On
+  Windows](#on-windows); `posix.go` holds the same seams on Linux and macOS.
+  `windows_test.go` runs only on Windows, as CI's job there does.
+- `smoke-windows.ps1`: the windows manifest, unpacked, on Windows: its files,
+  `wintun.dll`'s signature, Xray as the entrypoint's child, `generate_204`
+  through a SOCKS inbound, and the healthcheck.
 - `smoke-darwin.sh`: the darwin manifest, unpacked, as root on a disposable
   Mac, which CI's is. Xray's TUN up with its address and routes,
   `generate_204` answering 204 through it, `XRAY_TUN_SYSTEM_DNS`'s entry the

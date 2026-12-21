@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -508,8 +509,12 @@ func writeCaches() {
 }
 
 // replaceFile writes p whole or not at all: a temporary file beside it,
-// renamed over it.
+// renamed over it. Its directory is made when missing, as a native service's
+// is on Windows, inside the one folder it may write (README.md, "On Windows").
 func replaceFile(p string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(p), ".subscription-*")
 	if err != nil {
 		return err
@@ -585,7 +590,8 @@ func subscriptionSettings() (subSettings, error) {
 // in a directory beside the running config; Xray restarts on it only if it
 // passes, and the cache is written only then. A signal goes on to Xray, a
 // refresh under way or not, and Xray's exit ends the container with its
-// status.
+// status. On Windows, Ctrl+Break reaches this process alone, and Xray is
+// stopped as for a restart: Ctrl+Break, and a kill once subStop has passed.
 func supervise(src, run string, extra []string, s subSettings) error {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
@@ -621,8 +627,12 @@ func supervise(src, run string, extra []string, s subSettings) error {
 	for {
 		select {
 		case sig := <-sigs:
-			_ = cmd.Process.Signal(sig)
-			<-done
+			if runtime.GOOS == "windows" {
+				stop(cmd, done)
+			} else {
+				_ = cmd.Process.Signal(sig)
+				<-done
+			}
 			os.Exit(exitCode(cmd.ProcessState))
 		case err := <-done:
 			fmt.Fprintf(os.Stderr, "xray-entrypoint: Xray exited (%v)\n", err)
@@ -932,7 +942,7 @@ func reload(src, run string, extra []string) (bool, bool, error) {
 
 func launch(run string, extra []string) (*exec.Cmd, chan error, error) {
 	cmd := exec.Command(img.Bin, append([]string{"run", "-confdir", run}, extra...)...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr, cmd.SysProcAttr = os.Stdout, os.Stderr, childAttr()
 	if err := cmd.Start(); err != nil {
 		return nil, nil, fmt.Errorf("Xray could not be started (%v)", err)
 	}
@@ -942,7 +952,7 @@ func launch(run string, extra []string) (*exec.Cmd, chan error, error) {
 }
 
 func stop(cmd *exec.Cmd, done chan error) {
-	_ = cmd.Process.Signal(syscall.SIGTERM)
+	_ = interrupt(cmd.Process)
 	select {
 	case <-done:
 	case <-time.After(subStop):

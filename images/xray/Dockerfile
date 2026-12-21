@@ -18,8 +18,13 @@ ARG XRAY_COMMIT=676eaf66f8f05d4d558ee7a74b4736623d3feeb9
 ARG XRAY_IMAGE_DIGEST=sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.5
-# linux, or darwin for the files a native macOS service runs (README.md,
-# "On a Mac"): the last stage is the one this names.
+# Wintun's prebuilt DLL for the windows payload, pinned by the sha256 of the
+# zip wintun.net publishes it in, and moved by hand with the version.
+ARG WINTUN_VERSION=0.14.1
+ARG WINTUN_SHA256=07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+# linux, or darwin or windows for the files a native service runs there
+# (README.md, "On a Mac" and "On Windows"): the last stage is the one this
+# names.
 ARG TARGETOS
 
 # The build stages run on the builder's own platform and cross-compile for
@@ -115,5 +120,25 @@ FROM scratch AS darwin
 COPY --from=upstream --chown=0:0 /usr/local/bin/xray /usr/local/bin/xray
 COPY --from=upstream --chown=0:0 /usr/local/share/xray/ /usr/local/share/xray/
 COPY --from=entrypoint --chown=0:0 /out/xray-entrypoint /usr/local/bin/xray-entrypoint
+
+# Wintun's amd64 DLL and its licence, unmodified from the zip, which may be
+# shipped only so: beside software that uses it through its API alone, as
+# Xray's tun does.
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS wintun
+ARG WINTUN_VERSION
+ARG WINTUN_SHA256
+ADD --checksum=sha256:${WINTUN_SHA256} https://www.wintun.net/builds/wintun-${WINTUN_VERSION}.zip /wintun.zip
+RUN mkdir /out \
+    && unzip -p /wintun.zip wintun/bin/amd64/wintun.dll >/out/wintun.dll \
+    && unzip -p /wintun.zip wintun/LICENSE.txt >/out/wintun-LICENSE.txt
+
+# The windows manifest: the same files at the payload's root, where Xray on
+# Windows looks for geodata and Wintun beside itself (README.md, "On
+# Windows"). No user, ENV or entrypoint: the service sets its own.
+FROM scratch AS windows
+COPY --from=xray /out/xray /xray.exe
+COPY --from=entrypoint /out/xray-entrypoint /xray-entrypoint.exe
+COPY --from=wintun /out/ /
+COPY --from=upstream /usr/local/share/xray/ /
 
 FROM ${TARGETOS}

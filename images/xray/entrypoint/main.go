@@ -27,6 +27,9 @@
 //	xray-entrypoint location [--json]          print where traffic through
 //	                                           XRAY_EXIT_PROXY exits and the
 //	                                           host's timezone (location.go)
+//	xray-entrypoint proxy-config print [address]
+//	                                           print a client's proxy settings
+//	                                           (proxyconfig.go)
 //	xray-entrypoint <anything else...>         exec xray with those arguments
 //
 // Xray reads no value from a file and expands no variable, so a secret can
@@ -76,6 +79,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -114,6 +118,10 @@ var img = &envconf.Image{
 		{Name: "XRAY_EXIT_URL6", Default: "https://api6.ipify.org"},
 		{Name: "XRAY_EXIT_INFO_URL", Default: "https://ipinfo.io"},
 		{Name: "XRAY_HOST_ROOT", Default: "/"},
+		{Name: "XRAY_PROXY_LISTEN", Default: ""},
+		{Name: "XRAY_PROXY_PORT", Default: ""},
+		{Name: "XRAY_PROXY_USER", Default: ""},
+		{Name: "XRAY_PROXY_PASSWORD_FILE", Default: ""},
 	},
 	Upstream: map[string]bool{
 		"XRAY_LOCATION_ASSET": true, "XRAY_LOCATION_CERT": true,
@@ -154,6 +162,9 @@ func main() {
 	}
 	if len(args) > 0 && args[0] == "location" {
 		os.Exit(locationCmd(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "proxy-config" {
+		os.Exit(proxyConfigCmd(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 {
 		if derive, ok := clientValues[args[0]]; ok {
@@ -235,7 +246,8 @@ func start(extra []string) error {
 	if err := systemDNS(configs); err != nil {
 		return err
 	}
-	if len(subs) > 0 || geoWaiting() || gw.api != "" {
+	// Windows has no exec: Xray runs as a child there whatever the config.
+	if len(subs) > 0 || geoWaiting() || gw.api != "" || runtime.GOOS == "windows" {
 		writeCaches()
 		return supervise(src, run, extra, subSet)
 	}

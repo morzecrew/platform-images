@@ -491,6 +491,10 @@ target "xray" {
     XRAY_IMAGE_DIGEST = "sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab"
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
     GO_VERSION        = "1.27.5"
+    # The windows payload's wintun.dll: the zip's sha256, as wintun.net
+    # lists it, moved by hand with the version (images/xray/README.md).
+    WINTUN_VERSION    = "0.14.1"
+    WINTUN_SHA256     = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
   }
 }
 

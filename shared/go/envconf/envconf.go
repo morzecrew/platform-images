@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 // ExConfig is EX_CONFIG, the code every image in this repository refuses a
@@ -57,13 +56,6 @@ func (im *Image) curated(name string) bool {
 		}
 	}
 	return false
-}
-
-// Exec replaces this process with the server, given those arguments.
-func (im *Image) Exec(args ...string) {
-	err := syscall.Exec(im.Bin, append([]string{im.Bin}, args...), os.Environ())
-	fmt.Fprintf(os.Stderr, "FATAL: exec %s: %v\n", im.Bin, err)
-	os.Exit(1)
 }
 
 // WarnUnknown reports, on stderr, each name under Prefix that neither the

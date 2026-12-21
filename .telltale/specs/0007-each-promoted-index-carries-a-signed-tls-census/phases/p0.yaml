@@ -1,0 +1,23 @@
+# telltale: the log of spec 0007 outside any phase: rows the code contradicted when audited
+# (telltale audit), and what a fix made straight from an issue departed from. Written only by the telltale
+# command (telltale log add|note, telltale audit, from the Claude Code plugin github.com/morzecrew/telltale);
+# never edit this file by hand.
+spec: 7
+phase: 0
+entries:
+- n: 1
+  decision: 2
+  grade: ASSUMED
+  class: spec-gap
+  at: "2026-12-21T21:17:58Z"
+  attempt: 1
+  claim: |-
+    xray's index gains a windows/amd64 manifest of PE files, which the census neither opened nor reported, so the index would carry a platform with no report
+  evidence: "`bash .github/scripts/test-crypto-census.sh` PASS: crypto census"
+  action: departed
+  proposal: |-
+    ASSUMED: The census opens Mach-O 64-bit files (magic cffaedfe) and PE files (magic MZ) as well as ELF files. It reads only Go build info from them: go_section uses a Mach-O's __go_buildinfo section, or a PE file's first section that is initialized, writable data, else the whole file. xray's arm64 leg in publish.yaml runs the census on the darwin/arm64 files it unpacks, and its amd64 leg on the windows/amd64 files, with --platform darwin/arm64 or windows/amd64 and an --image-id of that manifest's config digest without sha256:, read with imagetools inspect --raw, and uploads the reports as crypto-darwin-arm64-xray and crypto-windows-amd64-xray. Consequence: every platform in xray's index has a report, and a darwin or windows binary with hybrid off fails its leg.
+  options:
+  - |-
+    leave Windows out of the census: the crypto statement would refuse an index with a platform no report matches
+  lean: PE files read for Go build info alone, as Mach-O

@@ -2,8 +2,8 @@
 # Checks crypto-census.py against a fixture rootfs built from synthetic files:
 # Go build info laid out as debug/buildinfo reads it, an OpenSSL and a LibreSSL
 # banner, an ELF that links libssl, a rustls registry path, a JDK release file
-# and two 64-bit Mach-O files. See Spec 0006 row 5 (the facts), Spec 0006 row 6 (the
-# policy) and Spec 0007 row 1 and row 2 (--warn-expired, Mach-O).
+# two 64-bit Mach-O files and a PE file. See Spec 0006 row 5 (the facts), Spec 0006 row 6
+# (the policy) and Spec 0007 row 1 and row 2 (--warn-expired, Mach-O and PE).
 #
 # Invoked as: test-crypto-census.sh
 set -euo pipefail
@@ -113,6 +113,23 @@ def macho(godebug, main, section=True):
             + struct.pack("<16s16sQQ8I", b"__go_buildinfo", b"__DATA", 0, len(real), start, 4, 0, 0, 0, 0, 0, 0)
     return bytes(data)
 
+def pe(godebug, main):
+    # A PE file: the DOS header pointing at the PE header, one section, an
+    # OpenSSL banner the census must not read from it, another binary's build
+    # info claiming tlsmlkem=0, then this one's in the writable data section
+    # the section table names.
+    data = bytearray(b"MZ" + bytes(0x3A) + struct.pack("<I", 0x40))
+    data += b"PE\x00\x00" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 0, 0x22) + bytes(40)
+    data += b"OpenSSL 3.5.9 30 Sep 2026\x00"
+    data += bytes(-len(data) % 16)
+    data += buildinfo("go1.27.4", "tlsmlkem=0", "example.com/embedded")
+    data += bytes(-len(data) % 16)
+    start = len(data)
+    real = buildinfo("go1.27.4", godebug, main)
+    data += real
+    data[0x58 : 0x58 + 40] = struct.pack("<8sIIIIIIHHI", b".data", len(real), 0x1000, len(real), start, 0, 0, 0, 0, 0xC0000040)
+    return bytes(data)
+
 def linker():
     # A minimal ELF64 whose .dynamic names libssl.so.3 and libc.so.6.
     dynstr = b"\x00libssl.so.3\x00libc.so.6\x00"
@@ -145,6 +162,7 @@ only_full = {
     "usr/bin/go-sectionless": go_elf("go1.27.4", "tlsmlkem=0", "example.com/bare", decoy="sectionless"),
     "usr/local/bin/go-macho": macho("tlssecpmlkem=0", "example.com/macho"),
     "usr/local/bin/go-macho-bare": macho("tlssecpmlkem=0", "example.com/macho-bare", section=False),
+    "go-pe.exe": pe("tlssecpmlkem=0", "example.com/pe"),
     "usr/lib/libcrypto.so.3": ELF64 + bytes(64) + b"OpenSSL 3.5.9 30 Sep 2026\x00",
     "usr/lib/libtls.so": ELF64 + bytes(64) + b"LibreSSL 4.0.0\x00",
     "usr/bin/linker": linker(),
@@ -221,8 +239,10 @@ check facts "a Mach-O's __go_buildinfo section is read, not an earlier build inf
 	"go['/usr/local/bin/go-macho'] | {} == dict(go['/usr/local/bin/go-macho'], hybrid_kex_default='on', secp_hybrids_default='off', main='example.com/macho')"
 check facts "a Mach-O without the section is searched whole" \
 	"go['/usr/local/bin/go-macho-bare']['secp_hybrids_default'] == 'off' and go['/usr/local/bin/go-macho-bare']['main'] == 'example.com/macho-bare'"
-check facts "a symlink and a file neither ELF nor Mach-O are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 11"
-check facts "the OpenSSL and LibreSSL banners, none read from a Mach-O" \
+check facts "a PE file's writable data section is read, not an earlier build info" \
+	"go['/go-pe.exe'] | {} == dict(go['/go-pe.exe'], hybrid_kex_default='on', secp_hybrids_default='off', main='example.com/pe')"
+check facts "a symlink and a file neither ELF, Mach-O nor PE are not read" "'/usr/bin/go-link' not in go and '/usr/share/doc/notes.txt' not in go and len(go) == 12"
+check facts "the OpenSSL and LibreSSL banners, none read from a Mach-O or a PE file" \
 	"sorted((x['path'], x['banner']) for x in r['tls_libraries']) == [('/usr/lib/libcrypto.so.3', 'OpenSSL 3.5.9'), ('/usr/lib/libtls.so', 'LibreSSL 4.0.0')]"
 check facts "only the ELF whose NEEDED names libssl links it" "r['ssl_linkers'] == ['/usr/bin/linker']"
 check facts "the rustls crate" "r['rust_tls_crates'] == {'/usr/bin/rusty': ['rustls-0.23.46']}"

@@ -184,11 +184,11 @@ is not proof that a binary links that library, and neither is proof of what a
 handshake negotiates.
 
 `publish.yaml` runs the same census on each digest it pushes, before
-promotion: after the smoke test on linux, and on xray's darwin/arm64 files
-before the Mac runs them. There an exception past its review date warns
+promotion: after the smoke test on linux, and on xray's darwin/arm64 and windows/amd64 files
+before the Mac or Windows runs them. There an exception past its review date warns
 instead of failing. Each promoted index then carries a second signed
 statement ([Spec 0007](.telltale/specs/0007-each-promoted-index-carries-a-signed-tls-census/design.md)): one report per
-platform, xray's darwin/arm64 included, each tied to its platform manifest by
+platform, xray's darwin/arm64 and windows/amd64 included, each tied to its platform manifest by
 the config digest. Check it, and read the Go defaults it records:
 
 ```bash

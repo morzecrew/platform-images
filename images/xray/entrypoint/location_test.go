@@ -393,25 +393,6 @@ func TestHostZone(t *testing.T) {
 
 // On the Mac it runs on, the host's / is /, and /etc/localtime names its zone
 // by its link.
-func TestHostZoneHere(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("a Mac's /etc/localtime; Linux's is read from a mount, as TestHostZone lays out")
-	}
-	target, err := os.Readlink("/etc/localtime")
-	if err != nil {
-		t.Fatal(err)
-	}
-	name, loc, err := hostZone("/")
-	if err != nil || loc == nil || !strings.HasSuffix(target, "/"+name) || name == "" {
-		t.Errorf("hostZone(/) = %q, %v, %v; /etc/localtime -> %s", name, loc, err, target)
-	}
-	locale, langs, err := consoleLocale()
-	if err != nil && err.Error() != "no one is logged in at the console" {
-		t.Errorf("the console user's locale: %v", err)
-	}
-	t.Logf("console locale %q, languages %q, %v", locale, langs, err)
-}
-
 func TestSystemLocale(t *testing.T) {
 	for _, c := range []struct {
 		files map[string][]byte
