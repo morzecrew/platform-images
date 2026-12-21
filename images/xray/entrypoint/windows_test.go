@@ -17,8 +17,9 @@ import (
 
 // The test binary stands in for Xray when XRAY_TEST_CHILD names a part:
 // graceful ends on Ctrl+Break, stubborn never does, exec passes on through
-// img.Exec.
-func init() {
+// img.Exec. In TestMain, not init: Go on Windows delivers no console control
+// event until package init is done.
+func TestMain(m *testing.M) {
 	mode := os.Getenv("XRAY_TEST_CHILD")
 	switch mode {
 	case "graceful", "stubborn":
@@ -35,6 +36,7 @@ func init() {
 		img.Bin = filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
 		img.Exec("/c", "exit 7")
 	}
+	os.Exit(m.Run())
 }
 
 // child starts the test binary as Xray is started, and waits for it to be
