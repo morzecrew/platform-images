@@ -6,7 +6,7 @@ Reads files and runs none of them. Writes one `morze.crypto-capability.v1`
 JSON document: each Go binary's TLS defaults as its build info records them,
 the OpenSSL and LibreSSL banners each ELF carries, which ELFs link libssl or
 libcrypto, the Rust TLS crates each names, and the JDK `release` file. From a
-64-bit Mach-O it reads Go build info alone. It states facts, never a verdict
+64-bit Mach-O or a PE file it reads Go build info alone. It states facts, never a verdict
 about quantum safety.
 
 Exits 1 when Spec 0006 row 6's policy finds a violation: a Go binary whose default turns
@@ -31,6 +31,7 @@ import sys
 
 GO_MAGIC = b"\xff Go buildinf:"
 MACHO64 = b"\xcf\xfa\xed\xfe"  # MH_MAGIC_64, little-endian
+PE = b"MZ"  # a Windows executable or DLL: its DOS header
 OPENSSL = re.compile(rb"OpenSSL (\d+\.\d+\.\d+[a-z]?)(?:[-+][\w.]+)? +\d{1,2} [A-Z][a-z]{2} \d{4}")
 LIBRESSL = re.compile(rb"LibreSSL (\d+\.\d+\.\d+)\x00")
 CRATE = re.compile(
@@ -84,8 +85,18 @@ def go_buildinfo(data):
 def go_section(data):
     """The file range debug/buildinfo searches: the ELF's .go.buildinfo
     section, else its first PT_LOAD segment that is writable and not
-    executable; a Mach-O's __go_buildinfo section. The whole file only when
-    the file has none of those, or its headers cannot be read."""
+    executable; a Mach-O's __go_buildinfo section; a PE file's first writable
+    data section. The whole file only when the file has none of those, or its
+    headers cannot be read."""
+    if data[:2] == PE:
+        try:
+            for characteristics, offset, size in pe_sections(data):
+                # IMAGE_SCN_CNT_INITIALIZED_DATA and IMAGE_SCN_MEM_WRITE
+                if characteristics & 0x80000040 == 0x80000040:
+                    return offset, offset + size
+        except (struct.error, IndexError, ValueError):
+            pass
+        return 0, len(data)
     if data[:4] == MACHO64:
         try:
             for name, offset, size in macho_sections(data):
@@ -220,6 +231,19 @@ def macho_sections(data):
     return sections
 
 
+def pe_sections(data):
+    """A PE file's sections as (characteristics, file offset, size), read from
+    its section table. Raises struct.error, IndexError or ValueError on a file
+    it cannot read."""
+    (pe,) = struct.unpack_from("<I", data, 0x3C)
+    if data[pe : pe + 4] != b"PE\x00\x00":
+        raise ValueError("not a PE file")
+    nsects, _, _, _, optional = struct.unpack_from("<HIIIH", data, pe + 6)
+    table = pe + 24 + optional
+    rows = (struct.unpack_from("<8sIIIIIIHHI", data, table + n * 40) for n in range(nsects))
+    return [(row[9], row[4], row[3]) for row in rows]
+
+
 def needed(data):
     """An ELF's DT_NEEDED names, read from its section headers; [] when it
     has none or they cannot be read."""
@@ -255,7 +279,7 @@ def census(root):
                     continue
                 with open(full, "rb") as f:
                     head = f.read(4)
-                    if head in (b"\x7fELF", MACHO64):
+                    if head in (b"\x7fELF", MACHO64) or head[:2] == PE:
                         data = head + f.read()
                     elif name == "release" and report["java"] is None:
                         text = (head + f.read(65536)).decode("utf-8", "replace")
@@ -273,7 +297,7 @@ def census(root):
             info = go_buildinfo(data)
             if info is not None:
                 report["go"].append(go_facts(path, info))
-            if head == MACHO64:  # Spec 0007 row 2: Go build info alone
+            if head == MACHO64 or head[:2] == PE:  # Spec 0007 row 2: Go build info alone
                 continue
             banners = {"OpenSSL " + m.decode() for m in OPENSSL.findall(data)}
             banners |= {"LibreSSL " + m.decode() for m in LIBRESSL.findall(data)}

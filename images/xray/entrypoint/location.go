@@ -19,12 +19,9 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -161,10 +158,7 @@ func locate(c *http.Client, via string, urls [3]*url.URL, root string, now time.
 			continue
 		}
 		if e.Clock != clockSame {
-			r.Suggest = "sudo timedatectl set-timezone " + e.Timezone
-			if runtime.GOOS == "darwin" {
-				r.Suggest = "sudo systemsetup -settimezone " + e.Timezone
-			}
+			r.Suggest = zoneSuggestion(e.Timezone)
 		}
 		break
 	}
@@ -283,26 +277,6 @@ func clock(a, b *time.Location, now time.Time) string {
 		}
 	}
 	return clockSame
-}
-
-// hostInfo reads the host's timezone and locale, with its / at root.
-func hostInfo(root string) hostReport {
-	h := hostReport{}
-	var err error
-	if h.Timezone, h.loc, err = hostZone(root); err != nil {
-		h.TimezoneError = err.Error()
-	}
-	if runtime.GOOS == "darwin" {
-		h.LocaleOf = "console user"
-		h.Locale, h.Languages, err = consoleLocale()
-	} else {
-		h.LocaleOf = "system"
-		h.Locale, err = systemLocale(root)
-	}
-	if err != nil {
-		h.LocaleOf, h.LocaleError = "", err.Error()
-	}
-	return h
 }
 
 // hostZone reads the rules of root's /etc/localtime, and names them by the
@@ -441,35 +415,6 @@ func systemLocale(root string) (string, error) {
 		}
 	}
 	return "", errors.New("no LANG in /etc/locale.conf or /etc/default/locale")
-}
-
-// consoleLocale is the macOS console user's AppleLocale and AppleLanguages,
-// read as that user, as their apps read them.
-func consoleLocale() (string, []string, error) {
-	fi, err := os.Stat("/dev/console")
-	if err != nil {
-		return "", nil, err
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid == 0 {
-		return "", nil, errors.New("no one is logged in at the console")
-	}
-	uid := strconv.FormatUint(uint64(st.Uid), 10)
-	read := func(key string) (string, error) {
-		out, err := exec.Command("/bin/launchctl", "asuser", uid, "/usr/bin/sudo", "-n", "-u", "#"+uid,
-			"/usr/bin/defaults", "read", "-g", key).Output()
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			err = fmt.Errorf("defaults read -g %s: %s", key, clean(strings.TrimSpace(string(ee.Stderr))))
-		}
-		return string(out), err
-	}
-	locale, err := read("AppleLocale")
-	langs, err2 := read("AppleLanguages")
-	if err != nil && err2 != nil {
-		return "", nil, err
-	}
-	return clean(strings.TrimSpace(locale)), defaultsArray(langs), nil
 }
 
 // defaultsArray reads the array `defaults read` prints, ("en", ru).

@@ -25,10 +25,6 @@ import (
 	"github.com/morzecrew/platform-images/shared/go/envconf"
 )
 
-// The image's own geodata, which Xray looks for at /usr/local/share/xray
-// and beside itself, and so would not find here.
-var ownGeo string
-
 func init() {
 	if exe, err := os.Executable(); err == nil {
 		if r, err := filepath.EvalSymlinks(exe); err == nil {
@@ -47,20 +43,6 @@ func ownGeodata() error {
 		return nil
 	}
 	return os.Setenv("XRAY_LOCATION_ASSET", ownGeo)
-}
-
-// linkOwnGeodata links the image's copy of each file dir lacks into dir, as
-// Xray takes it from /usr/local/share/xray in the image.
-func linkOwnGeodata(dir string) error {
-	for _, name := range []string{"geoip.dat", "geosite.dat"} {
-		own := filepath.Join(ownGeo, name)
-		if p := filepath.Join(dir, name); !exists(p) && exists(own) {
-			if err := os.Symlink(own, p); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // systemDNS makes the tun inbound's gateway the system resolver, for as long

@@ -3,8 +3,8 @@ package main
 // XRAY_GEOIP and XRAY_GEOSITE: geoip.dat and geosite.dat from a URL, pinned by
 // their sha256, in place of the image's own. The fetched files are kept in
 // XRAY_GEODATA_DIR, and Xray finds them through XRAY_LOCATION_ASSET, set to
-// its active/ directory, which links the files in use: Xray takes its own
-// copy of a file not linked there. A file that is not the pinned one yet is
+// its active/ directory, which links the files in use, or on Windows holds
+// copies of them (windows.go): Xray takes its own copy of a file not there. A file that is not the pinned one yet is
 // fetched every 30 seconds once Xray runs, through XRAY_SUBSCRIPTION_PROXY
 // first and directly when that fails, and Xray restarts on it once `xray run
 // -test` passes the running config on it. At start only when the config
@@ -62,6 +62,11 @@ var (
 	geoDir string
 )
 
+// The image's own geodata where Xray, given XRAY_LOCATION_ASSET, would not
+// look for it: beside the entrypoint on a Mac and on Windows; "" in the
+// Linux image, where Xray finds it at /usr/local/share/xray.
+var ownGeo string
+
 // geodataSettings reads XRAY_GEOIP, XRAY_GEOSITE and XRAY_GEODATA_DIR, before
 // anything is fetched.
 func geodataSettings(src, run string) error {
@@ -117,7 +122,7 @@ func inside(p, dir string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(resolved(dir), resolved(p))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // resolved is p absolute, with its symlinks followed when it exists.
@@ -169,7 +174,7 @@ func geodataPrepare() error {
 			return fmt.Errorf("XRAY_GEODATA_DIR's %s could not be read (%v)", g.name, envconf.Cause(err))
 		default:
 			g.ready = sum == g.sha
-			if err := os.Symlink(p, filepath.Join(active, g.name)); err != nil {
+			if err := place(p, filepath.Join(active, g.name)); err != nil {
 				return hint(err)
 			}
 		}
@@ -196,11 +201,11 @@ func install(g *geoFile, tmp string) error {
 		return err
 	}
 	// Ready only once linked: an unlinked file is fetched and linked again.
-	// Renamed over what active/ links there, which on a Mac is the image's
-	// own copy (macos_darwin.go).
+	// Renamed over what active/ links there, which on a Mac or on Windows
+	// is the image's own copy (linkOwnGeodata).
 	link := filepath.Join(geoDir, "active", g.name)
 	_ = os.Remove(link + ".next")
-	if err := os.Symlink(p, link+".next"); err != nil {
+	if err := place(p, link+".next"); err != nil {
 		return err
 	}
 	if err := os.Rename(link+".next", link); err != nil {
@@ -348,7 +353,7 @@ func geoTest(run string, extra []string, tmps map[*geoFile]string) error {
 				continue
 			}
 		}
-		if err := os.Symlink(p, filepath.Join(stage, h.name)); err != nil {
+		if err := place(p, filepath.Join(stage, h.name)); err != nil {
 			return fmt.Errorf("XRAY_GEODATA_DIR is not writable (%v)", envconf.Cause(err))
 		}
 	}
@@ -357,6 +362,23 @@ func geoTest(run string, extra []string, tmps map[*geoFile]string) error {
 	}
 	_, err = testConfig(run, extra, running, "XRAY_LOCATION_ASSET="+stage)
 	return err
+}
+
+// linkOwnGeodata links the image's copy of each file dir lacks into dir,
+// where Xray takes it from /usr/local/share/xray in the Linux image.
+func linkOwnGeodata(dir string) error {
+	if ownGeo == "" {
+		return nil
+	}
+	for _, name := range []string{"geoip.dat", "geosite.dat"} {
+		own := filepath.Join(ownGeo, name)
+		if p := filepath.Join(dir, name); !exists(p) && exists(own) {
+			if err := place(own, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // geoFetch fetches through proxy first when it is set, and directly when that

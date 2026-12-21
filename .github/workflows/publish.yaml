@@ -385,6 +385,76 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # xray's windows manifest (images/xray/README.md, "On Windows"), in the
+      # amd64 leg, as the darwin one is in the arm64 leg: pushed by digest,
+      # pulled back by that digest, its census taken, and unpacked for the
+      # Windows job below, which is its smoke test.
+      - name: Build xray's windows manifest
+        if: matrix.target == 'xray' && matrix.platform.arch == 'amd64'
+        env:
+          GIT_REVISION: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export BUILD_DATE
+          nocache=""
+          if [ "${EVENT}" = "schedule" ]; then nocache="--no-cache"; fi
+          repo="$(docker buildx bake --print xray | python3 -c \
+            "import json,sys; print(json.load(sys.stdin)['target']['xray']['tags'][0].rsplit(':', 1)[0])")"
+          docker buildx bake ${nocache} \
+            --set xray.platform=windows/amd64 \
+            --set "xray.annotations=manifest:dev.morzer.payload=native" \
+            --set xray.tags= \
+            --set "xray.output=type=registry,name=${repo},push-by-digest=true,name-canonical=true" \
+            --metadata-file /tmp/meta-windows.json xray
+          digest="$(python3 -c "import json; print(json.load(open('/tmp/meta-windows.json'))['xray']['containerimage.digest'])")"
+          echo "xray: ${repo}@${digest} (windows/amd64)"
+          for attempt in 1 2 3 4 5; do
+            echo "FROM ${repo}@${digest}" | docker buildx build --platform windows/amd64 \
+              --provenance=false --sbom=false --output type=local,dest=/tmp/xray-windows/root - && break
+            [ "${attempt}" -lt 5 ] || exit 1
+            sleep "$((attempt * 5))"
+          done
+          mkdir -p /tmp/xray-windows/digest
+          tar -C /tmp/xray-windows/root -cf /tmp/xray-windows/xray-windows.tar .
+          printf '%s' "${digest}" >/tmp/xray-windows/digest/xray
+
+          # Spec 0007 row 2: the census of the files Windows will run.
+          manifest="$(docker buildx imagetools inspect --raw "${repo}@${digest}" | python3 -c '
+          import json, sys
+          print(next(m["digest"] for m in json.load(sys.stdin)["manifests"] if m["platform"]["os"] == "windows"))')"
+          config="$(docker buildx imagetools inspect --raw "${repo}@${manifest}" | python3 -c '
+          import json, sys
+          m = json.load(sys.stdin)
+          assert m.get("annotations", {}).get("dev.morzer.payload") == "native", "the windows manifest is not marked a native payload"
+          print(m["config"]["digest"].removeprefix("sha256:"))')"
+          mkdir -p /tmp/crypto-windows
+          python3 -I .github/scripts/crypto-census.py /tmp/xray-windows/root --target xray \
+            --platform windows/amd64 --image-id "${config}" \
+            --exceptions .github/scripts/crypto-exceptions.json --warn-expired \
+            --out /tmp/crypto-windows/windows-amd64-xray.json
+
+      - name: Hand xray's windows manifest to Windows
+        if: matrix.target == 'xray' && matrix.platform.arch == 'amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xray-windows-amd64
+          path: |
+            /tmp/xray-windows/xray-windows.tar
+            /tmp/xray-windows/digest/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Hand the windows census report to attest
+        if: matrix.target == 'xray' && matrix.platform.arch == 'amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crypto-windows-amd64-xray
+          path: /tmp/crypto-windows/
+          if-no-files-found: error
+          retention-days: 7
+
   # The darwin manifest's smoke test, on a Mac: the files pulled back by
   # digest above, run as smoke-darwin.sh runs them. Only then does promote
   # see the digest.
@@ -427,6 +497,47 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The windows manifest's smoke test, on Windows, as the darwin one's is on
+  # a Mac. Only then does promote see the digest.
+  #
+  # Only when the plan lists xray: the manifest comes from xray's amd64 leg.
+  windows:
+    needs: [plan, build]
+    if: contains(fromJSON(needs.plan.outputs.targets), 'xray')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    name: xray (windows/amd64)
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Collect the windows manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xray-windows-amd64
+          path: ${{ runner.temp }}/windows
+
+      - name: Smoke test
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\xray" | Out-Null
+          tar -C "$env:RUNNER_TEMP\xray" -xf "$env:RUNNER_TEMP\windows\xray-windows.tar"
+          ./images/xray/smoke-windows.ps1 "$env:RUNNER_TEMP\xray"
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\digests\windows-amd64" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\windows\digest\xray" "$env:RUNNER_TEMP\digests\windows-amd64\xray"
+
+      - name: Hand the tested digest to promote
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-windows-amd64-xray
+          path: ${{ runner.temp }}/digests/
+          if-no-files-found: error
+          retention-days: 1
+
   # The third pass. imagetools create joins each target's per-platform digests
   # into one index and points the tags at it. It does not rebuild: the index is
   # new, but every platform manifest and attestation in it is the one a leg
@@ -435,13 +546,16 @@ jobs:
   # Promotion is its own job rather than per-leg or per-target, so one image
   # failing its smoke test on either platform cannot leave anything published.
   promote:
-    needs: [plan, build, darwin]
-    # darwin is skipped when the plan has no xray, and a skipped need would
-    # skip promote too. The legs, and the Mac when it ran, must have passed.
+    needs: [plan, build, darwin, windows]
+    # darwin and windows are skipped when the plan has no xray, and a skipped
+    # need would skip promote too. The legs, and the Mac and Windows when they
+    # ran, must have passed.
     if: >-
       !cancelled() && needs.build.result == 'success'
       && (needs.darwin.result == 'success'
           || (needs.darwin.result == 'skipped' && !contains(fromJSON(needs.plan.outputs.targets), 'xray')))
+      && (needs.windows.result == 'success'
+          || (needs.windows.result == 'skipped' && !contains(fromJSON(needs.plan.outputs.targets), 'xray')))
     runs-on: ubuntu-latest
     name: Promote
     outputs:
@@ -494,7 +608,7 @@ jobs:
           # still yields one per platform. Only max records `buildConfig`.
           #
           # The dry run then prints the index that would be pushed. It must hold
-          # both platforms, and xray darwin/arm64 too, and each attestation must
+          # both platforms, and xray darwin/arm64 and windows/amd64 too, and each attestation must
           # reference one of them, so a merge cannot drop a platform or pair an
           # attestation with the wrong image.
           declare -A SOURCES MARKS
@@ -515,25 +629,25 @@ jobs:
           assert 'SPDX' in (d['sbom'] or {}), '${ref}: no SPDX SBOM'
           "
             done
-            # xray's darwin entry is marked a native payload, as its manifest
-            # is (the darwin build above), and the Linux entries are not.
+            # xray's darwin and windows entries are marked native payloads, as
+            # their manifests are (the builds above), and the Linux entries are not.
             MARKS["${t}"]=""
-            [ "${t}" != xray ] || MARKS["${t}"]="manifest-descriptor[darwin/arm64]:dev.morzer.payload=native"
+            [ "${t}" != xray ] || MARKS["${t}"]="manifest-descriptor[darwin/arm64]:dev.morzer.payload=native manifest-descriptor[windows/amd64]:dev.morzer.payload=native"
             marks=()
-            [ -z "${MARKS[${t}]}" ] || marks=(--annotation "${MARKS[${t}]}")
+            for mark in ${MARKS[${t}]}; do marks+=(--annotation "${mark}"); done
             docker buildx imagetools create --dry-run "${marks[@]}" "${refs[@]}" | python3 -c "
           import json, sys
           m = json.load(sys.stdin)['manifests']
           att = [x for x in m if x.get('annotations', {}).get('vnd.docker.reference.type') == 'attestation-manifest']
           img = [x for x in m if x not in att]
           plats = sorted(x['platform']['os'] + '/' + x['platform']['architecture'] for x in img)
-          want = sorted(['linux/amd64', 'linux/arm64'] + (['darwin/arm64'] if '${t}' == 'xray' else []))
+          want = sorted(['linux/amd64', 'linux/arm64'] + (['darwin/arm64', 'windows/amd64'] if '${t}' == 'xray' else []))
           assert plats == want, '${t}: platforms %s' % plats
           refd = sorted(x['annotations']['vnd.docker.reference.digest'] for x in att)
           assert refd == sorted(x['digest'] for x in img), '${t}: attestations reference %s, not one per platform' % refd
           marked = sorted(x['platform']['os'] + '/' + x['platform']['architecture'] for x in m
                           if x.get('annotations', {}).get('dev.morzer.payload') == 'native')
-          assert marked == (['darwin/arm64'] if '${t}' == 'xray' else []), '${t}: native payloads %s' % marked
+          assert marked == (['darwin/arm64', 'windows/amd64'] if '${t}' == 'xray' else []), '${t}: native payloads %s' % marked
           "
             SOURCES["${t}"]="${refs[*]}"
           done
@@ -546,7 +660,7 @@ jobs:
             for tag in "${tags[@]}"; do args+=(--tag "${tag}"); done
             read -ra refs <<<"${SOURCES[${t}]}"
             marks=()
-            [ -z "${MARKS[${t}]}" ] || marks=(--annotation "${MARKS[${t}]}")
+            for mark in ${MARKS[${t}]}; do marks+=(--annotation "${mark}"); done
             echo "::group::promote ${t} -> ${tags[*]}"
             docker buildx imagetools create "${args[@]}" "${marks[@]}" "${refs[@]}"
             # The index every tag above now names: what a consumer pins, so

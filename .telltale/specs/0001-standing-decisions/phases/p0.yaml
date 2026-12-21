@@ -1,0 +1,57 @@
+# telltale: the log of spec 0001 outside any phase: rows the code contradicted when audited
+# (telltale audit), and what a fix made straight from an issue departed from. Written only by the telltale
+# command (telltale log add|note, telltale audit, from the Claude Code plugin github.com/morzecrew/telltale);
+# never edit this file by hand.
+spec: 1
+phase: 0
+entries:
+- n: 1
+  decision: 9
+  grade: ASSUMED
+  class: spec-gap
+  at: "2026-12-21T21:17:47Z"
+  attempt: 1
+  claim: |-
+    dotdash's Windows client (platform-images#223) needs xray's files as a windows/amd64 native payload in the same index, which row 9 does not list
+  evidence: justfile:48-55
+  action: departed
+  proposal: |-
+    ASSUMED: Every target is built, smoked and published for linux/amd64 and linux/arm64, each on a native runner and never under QEMU; just publish forces both. xray also publishes a darwin/arm64 manifest, cross-compiled in its arm64 leg and smoke-tested from its pushed digest on a macOS runner, and a windows/amd64 manifest (xray.exe, xray-entrypoint.exe, Wintun's wintun.dll and licence, the geodata, at its root), cross-compiled in its amd64 leg and smoke-tested from its pushed digest on a Windows runner; both are marked dev.morzer.payload: native and only then promoted with the other two; just publish adds both. Consequence: an arm64 host pulls a tested image, and promotion refuses a single-platform index.
+  options:
+  - |-
+    a separate xray-windows image: a second pin in each bundle, and morzer resolves one image per name for every platform
+  - |-
+    no Windows payload here: dotdash would build and host Xray for Windows itself
+  lean: "the windows/amd64 manifest in xray's index, as darwin's is"
+- n: 2
+  decision: 10
+  grade: ASSUMED
+  class: spec-gap
+  at: "2026-12-21T21:17:58Z"
+  attempt: 1
+  claim: |-
+    the windows/amd64 manifest has its own job in bake.yaml, and the required aggregate must not pass while it is skipped for an xray change
+  evidence: ".github/workflows/bake.yaml:453-459"
+  action: departed
+  proposal: |-
+    ASSUMED: As row 10 reads, except that xray's Mac and Windows jobs run only when the plan lists xray, and the required check "Bake Images (build only)" passes a skipped Mac or Windows job only when the plan did not list xray.
+  options:
+  - |-
+    no Windows job in bake: the payload would first meet Windows in publish, after merge
+  lean: a Windows job beside the Mac one, held by the aggregate the same way
+- n: 3
+  decision: 23
+  grade: ASSUMED
+  class: spec-gap
+  at: "2026-12-21T21:17:58Z"
+  attempt: 1
+  claim: |-
+    Wintun's DLL comes from a zip on wintun.net, which no Renovate datasource lists, so WINTUN_VERSION and WINTUN_SHA256 carry no renovate annotation
+  evidence: images/xray/Dockerfile:20-24
+  action: departed
+  proposal: |-
+    ASSUMED: As row 23 reads, except WINTUN_VERSION and WINTUN_SHA256 in docker-bake.hcl and as xray's Dockerfile defaults, which pin the zip wintun.net publishes the windows payload's wintun.dll in by its listed sha256 and are moved by hand, both at once.
+  options:
+  - |-
+    a Renovate custom datasource scraping wintun.net/builds: it could move the version but not vouch for the sha256
+  lean: by hand, as MHOLT_RL_SHA already is
