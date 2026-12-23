@@ -132,12 +132,22 @@ RUN mkdir /out \
     && unzip -p /wintun.zip wintun/bin/amd64/wintun.dll >/out/wintun.dll \
     && unzip -p /wintun.zip wintun/LICENSE.txt >/out/wintun-LICENSE.txt
 
+# The windows payload's kill switch (README.md, "The kill switch"), a module of
+# its own for golang.org/x/sys, which the entrypoint does without. What needs
+# no Windows is tested here, the rest on Windows by CI.
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS killswitch
+WORKDIR /src
+COPY killswitch/ ./
+RUN go test ./... \
+    && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o /out/killswitch.exe .
+
 # The windows manifest: the same files at the payload's root, where Xray on
 # Windows looks for geodata and Wintun beside itself (README.md, "On
 # Windows"). No user, ENV or entrypoint: the service sets its own.
 FROM scratch AS windows
 COPY --from=xray /out/xray /xray.exe
 COPY --from=entrypoint /out/xray-entrypoint /xray-entrypoint.exe
+COPY --from=killswitch /out/killswitch.exe /killswitch.exe
 COPY --from=wintun /out/ /
 COPY --from=upstream /usr/local/share/xray/ /
 

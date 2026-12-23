@@ -1629,6 +1629,7 @@ unpacks them:
 |---|---|
 | `/xray.exe` | the same Xray, patches and flags, built for windows/amd64 |
 | `/xray-entrypoint.exe` | the entrypoint, built for windows/amd64 |
+| `/killswitch.exe` | [the kill switch](#the-kill-switch), for a PC whose connections go through Xray's TUN |
 | `/wintun.dll` | [Wintun](https://www.wintun.net/)'s amd64 DLL, which Xray's tun inbound loads from beside itself |
 | `/wintun-LICENSE.txt` | Wintun's licence |
 | `/geoip.dat`, `/geosite.dat` | upstream's geodata, as in the Linux image |
@@ -1654,6 +1655,92 @@ provenance and SBOM are attached as for the Linux images.
   entrypoint runs, as it reads `/proc` on Linux.
 - **The directories.** Set `XRAY_SOURCE_DIR`, and `XRAY_RUNTIME_DIR` to a
   directory the service's account may write.
+
+### The kill switch
+
+When Xray stops, its TUN, routes and DNS go with it, and the PC's own default
+route would carry everything around it. `killswitch.exe` puts filters in the
+Windows Filtering Platform that let nothing leave so. They stay whatever
+becomes of Xray, of `killswitch.exe` and of the PC's power, until something
+takes them out.
+
+| Command | |
+|---|---|
+| `killswitch.exe run` | puts the filters in and holds, for a service to run as LocalSystem, restarted whenever it ends. Stopping it leaves them in |
+| `killswitch.exe off` | takes them out, until `run` next starts |
+
+| Variable | |
+|---|---|
+| `KILLSWITCH` | `off`: `run` takes the filters out, and holds |
+| `BYPASS` | what goes around the TUN, one entry a line, `#` starting a comment: `tailscale`, for Tailscale's own `tailscaled.exe` and whatever goes to the tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), or `app:<full path of an .exe>`. With a wrong entry, a program that is not there among them, nothing does |
+| `KILLSWITCH_LISTEN` | an address, such as `127.0.0.1:7895`, that `run` answers HTTP on once the filters are in: `200` while they are, or are to be out, else `503` and why, a wrong entry in `BYPASS` included |
+
+**What they let through**, in either direction:
+
+- whatever the `xray.exe` beside `killswitch.exe` sends or takes;
+- loopback, and Xray's TUN, which must be named `dotdash`;
+- DHCP, DHCPv6 and neighbour discovery;
+- the local network: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+  link-local, multicast and broadcast. DNS, port 53, to a resolver there is
+  dropped, as to any other, but for a mesh VPN's `100.100.100.100`;
+- what `BYPASS` names, but for its DNS.
+
+They only ever take away: what Windows Firewall blocks stays blocked.
+
+**How they are held:**
+
+- Each rule is two filters. The persistent one holds from when Windows'
+  filter engine starts, and the boot-time one from when its TCP/IP driver
+  does, before any service, until then. Windows swaps the two at once.
+- Every change is one transaction, all of it or none: a restart, another
+  payload with another `xray.exe`, another `BYPASS`, or the TUN coming and
+  going. So `run` may be killed at any moment.
+- The TUN is let through by its adapter's LUID and its addresses together, as
+  Windows may give a LUID away once its adapter is gone. The adapter is
+  found by the GUID Xray gives it, and with the adapter gone, so is the rule.
+- A connection open before them is checked again at its next packet, and
+  ends there.
+- When the filters can't be put in, `run` says why, exits with 1 and answers
+  nothing on `KILLSWITCH_LISTEN`; the filters there were stay.
+
+**What this PC shares its connection with gets nowhere**, with Xray up too: a
+virtual machine's and a container's traffic, WSL2's, and that of a hotspot's
+devices. Windows' NATs pass none of the layers that know a program, an address
+or a port, so it is held on the adapter it comes in by: one Hyper-V made for a
+virtual switch, or one Internet Connection Sharing serves. Its guests reach
+nothing on this PC over IP either. What Windows routes with no NAT is held
+too. WSL2 works through the TUN with this in `%UserProfile%\.wslconfig`, as its
+connections are then a Windows program's:
+
+```ini
+[wsl2]
+networkingMode=virtioproxy
+```
+
+**What they can't hold** goes past Windows' own network stack: WSL2 with
+`networkingMode=mirrored`, a virtual machine on an external virtual switch,
+and a program with a driver of its own that writes frames to the adapter.
+
+**The way out with no `killswitch.exe`.** The filters outlive the payload.
+In PowerShell as an administrator, with no network:
+
+```powershell
+Add-Type -Namespace Wfp -Name Api -MemberDefinition @'
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmEngineOpen0(IntPtr s, uint a, IntPtr i, IntPtr n, out IntPtr e);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmFilterDeleteByKey0(IntPtr e, ref Guid k);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmSubLayerDeleteByKey0(IntPtr e, ref Guid k);
+[DllImport("fwpuclnt.dll")] public static extern uint FwpmProviderDeleteByKey0(IntPtr e, ref Guid k);
+'@
+$e = [IntPtr]::Zero
+$null = [Wfp.Api]::FwpmEngineOpen0(0, 10, 0, 0, [ref]$e)
+function Get-Key($n) { [guid]('b4f12f2c-{0:x4}-4e77-a00b-bde370e4a4cb' -f $n) }
+256..511 | ForEach-Object { $k = Get-Key $_; $null = [Wfp.Api]::FwpmFilterDeleteByKey0($e, [ref]$k) }
+$k = Get-Key 1; $null = [Wfp.Api]::FwpmSubLayerDeleteByKey0($e, [ref]$k)
+$k = Get-Key 0; '{0:x}' -f [Wfp.Api]::FwpmProviderDeleteByKey0($e, [ref]$k)   # 0, or 80320005 when none was there
+```
+
+To see what is in, `netsh wfp show state` writes a file, where each of these
+filters is named `dotdash kill switch: ...`.
 
 ## Environment
 

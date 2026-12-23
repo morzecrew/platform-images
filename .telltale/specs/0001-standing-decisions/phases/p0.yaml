@@ -55,3 +55,19 @@ entries:
   - |-
     a Renovate custom datasource scraping wintun.net/builds: it could move the version but not vouch for the sha256
   lean: by hand, as MHOLT_RL_SHA already is
+- n: 4
+  decision: 9
+  grade: ASSUMED
+  class: spec-gap
+  at: "2026-12-23T21:24:35Z"
+  attempt: 1
+  claim: |-
+    dotdash's Windows kill switch (dotdash spec 0016, rows 4 and 10) ships beside xray.exe, so the windows/amd64 manifest holds a killswitch.exe that p0#1's list does not name, a Go module of its own under images/xray/killswitch, smoke-tested on Windows by smoke-killswitch.ps1 in bake and publish
+  evidence: images/xray/Dockerfile:135-150
+  action: departed
+  proposal: |-
+    ASSUMED: As p0#1's proposal reads, with killswitch.exe among the windows/amd64 manifest's files, built from images/xray/killswitch and smoke-tested from the pushed digest by smoke-killswitch.ps1 beside smoke-windows.ps1
+  options:
+  - |-
+    a payload image of its own: a second pin for dotdash to move with xray's, when the kill switch must let out the xray.exe beside it
+  lean: "in xray's payload"

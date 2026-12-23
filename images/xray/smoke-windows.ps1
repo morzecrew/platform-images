@@ -4,7 +4,8 @@
 #   pwsh -File smoke-windows.ps1 <directory the windows manifest is unpacked in>
 #
 # It runs the entrypoint as a native service would, with a SOCKS inbound on
-# loopback, and fetches through it; it changes nothing on the machine.
+# loopback, and fetches through it; it changes nothing on the machine. The
+# kill switch has a test of its own, smoke-killswitch.ps1, which does.
 param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path $Root).Path
@@ -24,10 +25,10 @@ function Pass([string]$what) { Write-Host "ok: $what" }
 try {
     # The image's files and nothing else.
     $files = (Get-ChildItem -Recurse -File $Root | ForEach-Object { $_.FullName.Substring($Root.Length + 1) } | Sort-Object) -join ' '
-    $want = 'geoip.dat geosite.dat wintun-LICENSE.txt wintun.dll xray-entrypoint.exe xray.exe'
+    $want = 'geoip.dat geosite.dat killswitch.exe wintun-LICENSE.txt wintun.dll xray-entrypoint.exe xray.exe'
     if ($files -ne $want) { Fail "the manifest holds $files" }
     # amd64 PE files: the machine field after the PE signature.
-    foreach ($b in 'xray.exe', 'xray-entrypoint.exe', 'wintun.dll') {
+    foreach ($b in 'xray.exe', 'xray-entrypoint.exe', 'killswitch.exe', 'wintun.dll') {
         $bytes = [IO.File]::ReadAllBytes("$Root\$b")
         $pe = [BitConverter]::ToInt32($bytes, 0x3c)
         if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { Fail "$b is not an amd64 PE file" }
