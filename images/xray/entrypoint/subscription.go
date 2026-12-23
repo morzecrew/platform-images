@@ -216,7 +216,9 @@ func ownInbound(u *url.URL) bool {
 func unheard(host string) bool {
 	c, err := net.DialTimeout("tcp", host, time.Second)
 	if err != nil {
-		return errors.Is(err, syscall.ECONNREFUSED)
+		// Windows' own number for it is WSAECONNREFUSED, 10061, which Go's
+		// ECONNREFUSED isn't there.
+		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.Errno(10061))
 	}
 	_ = c.Close()
 	return false
