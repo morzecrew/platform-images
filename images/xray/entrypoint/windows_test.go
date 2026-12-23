@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -173,5 +174,22 @@ func TestWindowsLocation(t *testing.T) {
 	}
 	if _, err := time.LoadLocation("Asia/Tokyo"); err != nil {
 		t.Errorf("no tzdata: %v", err)
+	}
+}
+
+// A start fetches no subscription while its proxy, an inbound of this Xray,
+// isn't up: Windows refuses a connection by an error number of its own.
+func TestWindowsUnheard(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if unheard(addr) {
+		t.Fatalf("%s is listened on, and was taken as unheard", addr)
+	}
+	_ = l.Close()
+	if !unheard(addr) {
+		t.Fatalf("nothing listens on %s, and it was not taken as unheard", addr)
 	}
 }
