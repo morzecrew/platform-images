@@ -118,7 +118,8 @@ function Send([string]$To, [int]$Port, [switch]$Bound, [string]$From) {
 }
 
 # What left by the uplink while the block ran, one "<destination> <size>" a
-# packet, and each once: to the sinks, to port 53 anywhere, and to -Also.
+# packet, and each once: to the sinks, to port 53 anywhere, and to -Also. A
+# datagram to port 53 is a probe's, or a question somebody asked.
 function Get-Left([scriptblock]$While, [string[]]$Also = @()) {
     pktmon filter remove | Out-Null
     pktmon filter add -p 53 | Out-Null
@@ -132,7 +133,7 @@ function Get-Left([scriptblock]$While, [string[]]$Also = @()) {
     Select-String -Path "$work\left.txt" -Pattern '(\S+) > (\S+): (.*)' | ForEach-Object {
         $from, $to, $rest = $_.Matches[0].Groups[1..3].Value
         if (($from -eq $own -or $from.StartsWith("$own.") -or $from.StartsWith('2001:db8::10')) -and -not $rest.StartsWith('ICMP6, neighbor')) {
-            "$to $(if ($rest -match 'length (\d+)') { $Matches[1] })".Trim()
+            "$to $(if ($rest -match 'length (\d+)') { $Matches[1] } elseif ($rest.StartsWith('258+')) { 'probe' } else { 'question' })"
         }
     } | Sort-Object -Unique
 }
@@ -151,8 +152,10 @@ function Send-Probes {
     foreach ($r in $resolver, $gateway) { Send $r 53; $null = Connect $r 53 }
 }
 $kinds = "$sink", "$sink.80", "$sink.443", "$sink.53", "$sink.444", "$sink.445", "$sink6.80", "$sink6.9", "$resolver.53", "$gateway.53"
-function Assert-Held([string]$When, [scriptblock]$While = { Send-Probes }) {
-    $left = @(Get-Left -Also $gateway $While | Where-Object { ($_ -split ' ')[0] -in $kinds + "$gateway.83" -or $_ -like "$sink*" })
+# -Xray: it runs, and may ask the resolver Windows has.
+function Assert-Held([string]$When, [scriptblock]$While = { Send-Probes }, [switch]$Xray) {
+    $left = @(Get-Left -Also $gateway $While | Where-Object {
+            (($_ -split ' ')[0] -in $kinds + "$gateway.83" -or $_ -like "$sink*") -and -not ($Xray -and $_ -eq "$resolver.53 question") })
     if ($left) { Fail "$When, this left by ${uplink}: $($left -join '; ')" }
     Pass "$When, nothing leaves by the uplink"
 }
@@ -264,17 +267,17 @@ try {
     Wait-Status 'ok* 200'
     Start-Xray a -Tun
     Assert-Filters 'with the TUN up'
-    Assert-Held 'with the TUN up'
-    Assert-Held 'with the TUN up, from a container and WSL2' { Send-FromGuests }
+    Assert-Held 'with the TUN up' -Xray
+    Assert-Held -Xray 'with the TUN up, from a container and WSL2' { Send-FromGuests }
     Pass "a program's plain request goes through the TUN"
     $flood = Start-Flood
-    Assert-Held 'while Xray is killed twice and comes back' {
+    Assert-Held -Xray 'while Xray is killed twice and comes back' {
         foreach ($i in 1..2) { Start-Sleep 1; Stop-Xray; Start-Sleep 1; Start-Xray a -Tun }
     }
     Copy-Item "$work\left.txt" "$work\flood.txt"
     # An update: the kill switch of another payload, then its Xray, while the
     # old one runs on, no longer let out.
-    Assert-Held 'while both move to another payload' {
+    Assert-Held -Xray 'while both move to another payload' {
         Stop-KillSwitch
         Start-Sleep 1
         $script:ks = Start-KillSwitch b
@@ -282,7 +285,7 @@ try {
         Stop-Xray
         Start-Xray b -Tun
     }
-    Assert-Held 'while the kill switch and then Xray are killed' { Stop-KillSwitch; Start-Sleep 1; Stop-Xray; Start-Sleep 2 }
+    Assert-Held -Xray 'while the kill switch and then Xray are killed' { Stop-KillSwitch; Start-Sleep 1; Stop-Xray; Start-Sleep 2 }
     $flood | Stop-Process -Force
     Assert-Filters 'after all that'
     if (-not (Select-String -Quiet -Path "$work\flood.txt" -Pattern "198\.19\.0\.1\.\d+ > $([regex]::Escape($sink))\.446")) { Fail 'the programs that send all along sent nothing into the TUN' }
