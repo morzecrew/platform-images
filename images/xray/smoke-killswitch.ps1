@@ -125,8 +125,10 @@ function Get-Left([scriptblock]$While, [string[]]$Also = @()) {
     foreach ($a in @($sink, $sink6) + $Also) { pktmon filter add -i $a | Out-Null }
     Remove-Item "$work\left.*" -ErrorAction Ignore
     pktmon start --capture --comp nics --pkt-size 0 --file-name "$work\left.etl" | Out-Null
-    try { & $While | Out-Null; Start-Sleep 1 } finally { pktmon stop | Out-Null }
+    $code = $LASTEXITCODE
+    try { & $While | Out-Null; Start-Sleep 1 } finally { pktmon stop | Out-Null; $code += $LASTEXITCODE }
     pktmon etl2txt "$work\left.etl" --out "$work\left.txt" | Out-Null
+    if ($code + $LASTEXITCODE -ne 0) { Fail 'pktmon captured nothing to go by' }
     Select-String -Path "$work\left.txt" -Pattern '(\S+) > (\S+): (.*)' | ForEach-Object {
         $from, $to, $rest = $_.Matches[0].Groups[1..3].Value
         if (($from -eq $own -or $from.StartsWith("$own.") -or $from.StartsWith('2001:db8::10')) -and -not $rest.StartsWith('ICMP6, neighbor')) {
@@ -169,9 +171,10 @@ Copy-Item "$Root\*" "$work\a"
 Copy-Item "$Root\*" "$work\b"
 Copy-Item "$Root\killswitch.exe" "$work\alone"
 Copy-Item (Get-Command curl.exe).Source "$work\around\curl.exe"
-Copy-Item "$Root\killswitch.exe" "$env:SystemRoot\Temp\killswitch-rescue.exe"
-schtasks /create /f /tn killswitch-rescue /ru SYSTEM /rl HIGHEST /sc once /st ((Get-Date).AddMinutes(10).ToString('HH:mm')) `
-    /tr "cmd /c taskkill /f /im killswitch.exe & taskkill /f /im xray.exe & $env:SystemRoot\Temp\killswitch-rescue.exe off" | Out-Null
+$rescue = "$env:SystemRoot\Temp\killswitch-rescue.exe"
+Copy-Item "$Root\killswitch.exe" $rescue
+Register-ScheduledTask killswitch-rescue -Force -User SYSTEM -RunLevel Highest -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10)) `
+    -Action (New-ScheduledTaskAction -Execute cmd.exe -Argument "/c taskkill /f /im killswitch.exe & taskkill /f /im xray.exe & $rescue off") | Out-Null
 $flood = $tailscale = $null
 try {
     # What this machine shares its connection with: a container behind WinNAT,
@@ -285,6 +288,17 @@ try {
     if (-not (Select-String -Quiet -Path "$work\flood.txt" -Pattern "198\.19\.0\.1\.\d+ > $([regex]::Escape($sink))\.446")) { Fail 'the programs that send all along sent nothing into the TUN' }
     Pass 'Xray is killed, restarted and updated behind the filters'
 
+    # A guest's network made while no kill switch runs.
+    wsl.exe --shutdown
+    docker network rm -f killswitch-smoke-late 2>&1 | Out-Null
+    docker network create -d nat killswitch-smoke-late | Out-Null
+    docker run -d --name killswitch-smoke-late --network killswitch-smoke-late mcr.microsoft.com/windows/nanoserver:ltsc2025 ping -t 127.0.0.1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail 'no container on a network of its own' }
+    Assert-Held 'with no kill switch running, from a container on a new network and WSL2 started anew' {
+        Send-FromGuests
+        docker exec killswitch-smoke-late curl.exe -s -o NUL --max-time 2 "http://${gateway}:83/"
+    }
+
     # A start that cannot name Xray fails, answers no health check, and
     # leaves the filters as they were.
     $env:KILLSWITCH = 'on'
@@ -330,11 +344,12 @@ try {
 finally {
     if ($flood) { $flood | Stop-Process -Force -ErrorAction Ignore }
     Get-Process killswitch, xray -ErrorAction Ignore | Stop-Process -Force
-    & "$env:SystemRoot\Temp\killswitch-rescue.exe" off
-    schtasks /delete /f /tn killswitch-rescue | Out-Null
+    & $rescue off
+    if ($LASTEXITCODE -eq 0) { Unregister-ScheduledTask killswitch-rescue -Confirm:$false }
     pktmon stop | Out-Null
     Remove-NetIPAddress -InterfaceAlias $uplink -IPAddress 2001:db8::10 -Confirm:$false -ErrorAction Ignore
-    docker rm -f killswitch-smoke 2>&1 | Out-Null
+    docker rm -f killswitch-smoke killswitch-smoke-late 2>&1 | Out-Null
+    docker network rm killswitch-smoke-late 2>&1 | Out-Null
     wsl.exe --unregister killswitch-smoke 2>&1 | Out-Null
     if ($tailscale) { Remove-Item -Recurse -Force $tailscale -ErrorAction Ignore }
 }

@@ -1706,8 +1706,9 @@ They only ever take away: what Windows Firewall blocks stays blocked.
 **What this PC shares its connection with gets nowhere**, with Xray up too: a
 virtual machine's and a container's traffic, WSL2's, and that of a hotspot's
 devices. Windows' NATs pass none of the layers that know a program, an address
-or a port, so it is held on the adapter it comes in by: one Hyper-V made for a
-virtual switch, or one Internet Connection Sharing serves. Its guests reach
+or a port, so it is held on the adapter it comes in by: one with a MAC address
+of Hyper-V's range, `00-15-5D`, made for a virtual switch, or a hotspot's, with
+the address `192.168.137.1`. Its guests reach
 nothing on this PC over IP either. What Windows routes with no NAT is held
 too. WSL2 works through the TUN with this in `%UserProfile%\.wslconfig`, as its
 connections are then a Windows program's:
@@ -1718,8 +1719,10 @@ networkingMode=virtioproxy
 ```
 
 **What they can't hold** goes past Windows' own network stack: WSL2 with
-`networkingMode=mirrored`, a virtual machine on an external virtual switch,
-and a program with a driver of its own that writes frames to the adapter.
+`networkingMode=mirrored`, a virtual machine on an external virtual switch, or
+on another whose adapter was given a MAC address by hand, a hotspot turned on
+while `run` is stopped, and a program with a driver of its own that writes
+frames to the adapter.
 
 **The way out with no `killswitch.exe`.** The filters outlive the payload.
 In PowerShell as an administrator, with no network:

@@ -48,6 +48,7 @@ var (
 	fieldLocalInterface   = windows.GUID{Data1: 0x4cd62a49, Data2: 0x59c3, Data3: 0x4969, Data4: [8]byte{0xb7, 0xf3, 0xbd, 0xa5, 0xd3, 0x28, 0x90, 0xa4}}
 	fieldNexthopInterface = windows.GUID{Data1: 0x93ae8f5b, Data2: 0x7f6f, Data3: 0x4719, Data4: [8]byte{0x98, 0xc8, 0x14, 0xe9, 0x74, 0x29, 0xef, 0x04}}
 	fieldArrivalInterface = windows.GUID{Data1: 0x618a9b6d, Data2: 0x386b, Data3: 0x4136, Data4: [8]byte{0xad, 0x6e, 0xb5, 0x15, 0x87, 0xcf, 0xb1, 0xcd}}
+	fieldInterfaceMAC     = windows.GUID{Data1: 0xf6e63dce, Data2: 0x1f4b, Data3: 0x4c6b, Data4: [8]byte{0xb6, 0xef, 0x11, 0x65, 0xe7, 0x1f, 0x8e, 0xe7}}
 	fieldEtherType        = windows.GUID{Data1: 0xfd08948d, Data2: 0xa219, Data3: 0x4d52, Data4: [8]byte{0xbb, 0x98, 0x1a, 0x55, 0x40, 0xee, 0x7b, 0x4e}}
 )
 
@@ -180,16 +181,36 @@ func rules(pin *runtime.Pinner, xray *blob, apps []*blob, tailnet bool, now netw
 	// What this PC routes for another device never meets the layers above, and
 	// these know no program and no port, so it goes nowhere, with Xray up too.
 	all = append(all, rule{"forwarded", layerForward4, weightBlock, actionBlock, nil}, rule{"forwarded", layerForward6, weightBlock, actionBlock, nil})
-	// What Windows' two NATs forward, WinNAT and Internet Connection
-	// Sharing, meets no IP layer at all, so guests are held where their
-	// frames come in, which tells IP by a frame's type and knows no address:
-	// they reach nothing over IP, this PC included.
-	if len(now.guests) > 0 {
-		ip := []condition{number(fieldEtherType, typeUint16, 0x0800), number(fieldEtherType, typeUint16, 0x86dd)}
-		for _, luid := range now.guests {
-			ip = append(ip, on(fieldLocalInterface, luid))
+	// What Windows' two NATs forward, WinNAT and Internet Connection Sharing
+	// (ICS), meets no IP layer at all, so guests are held where their frames
+	// come in, which tells IP by a frame's type and knows no address: they
+	// reach nothing over IP, this PC included.
+	frame := func(name string, weight uint8, action uint32, when ...condition) {
+		all = append(all, rule{name, layerFrameIn, weight, action,
+			append(when, number(fieldEtherType, typeUint16, 0x0800), number(fieldEtherType, typeUint16, 0x86dd))})
+	}
+	// Hyper-V makes an adapter for each virtual switch this PC is on, WSL2's,
+	// the Default Switch, a NAT or an internal one, and gives it a MAC address
+	// of its own range: by the range, so that one made while nothing of ours
+	// runs is held too. An external switch's, which this PC goes out by, has
+	// the network card's. On a virtual machine the card is in the range.
+	low, high := &[6]byte{0x00, 0x15, 0x5d}, &[6]byte{0x00, 0x15, 0x5d, 0xff, 0xff, 0xff}
+	pin.Pin(low)
+	pin.Pin(high)
+	made := &valueRange{value{typeMAC, uintptr(unsafe.Pointer(low))}, value{typeMAC, uintptr(unsafe.Pointer(high))}}
+	pin.Pin(made)
+	frame("guests of a virtual switch", weightBlock, actionBlock, condition{fieldInterfaceMAC, matchRange, value{typeRange, uintptr(unsafe.Pointer(made))}})
+	each := func(luids []uint64) (when []condition) {
+		for _, luid := range luids {
+			when = append(when, on(fieldLocalInterface, luid))
 		}
-		all = append(all, rule{"guests", layerFrameIn, weightBlock, actionBlock, ip})
+		return when
+	}
+	if len(now.virtual) > 0 {
+		frame("this PC's card, as a virtual machine", weightPermit, actionPermit, each(now.virtual)...)
+	}
+	if len(now.shared) > 0 {
+		frame("a hotspot's guests", weightBlock, actionBlock, each(now.shared)...)
 	}
 	return all
 }

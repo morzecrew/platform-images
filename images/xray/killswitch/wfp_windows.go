@@ -48,10 +48,13 @@ const (
 	typeUint32   = 3
 	typeUint64   = 4
 	typeByteBlob = 12
+	typeMAC      = 18 // FWP_BYTE_ARRAY6_TYPE
 	typeV4Mask   = 0x100
 	typeV6Mask   = 0x101
+	typeRange    = 0x102
 
 	matchEqual       = 0
+	matchRange       = 5
 	matchFlagsAllSet = 6
 )
 
@@ -106,8 +109,9 @@ type (
 		id              uint64
 		effectiveWeight value
 	}
-	v4Mask struct{ address, mask uint32 } // in host byte order
-	v6Mask struct {
+	valueRange struct{ low, high value }
+	v4Mask     struct{ address, mask uint32 } // in host byte order
+	v6Mask     struct {
 		address [16]byte
 		length  uint8
 	}

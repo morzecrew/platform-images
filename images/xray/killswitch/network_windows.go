@@ -24,11 +24,12 @@ const propVirtual = 53
 type network struct {
 	tun       uint64         // the TUN's LUID, 0 while there is none
 	addresses []netip.Prefix // the TUN's, each whole
-	guests    []uint64       // the LUIDs of the adapters it shares its connection on
+	shared    []uint64       // the LUIDs of the adapters ICS shares its connection on
+	virtual   []uint64       // the LUIDs of its own network cards, on a virtual machine
 }
 
 func (a network) equal(b network) bool {
-	return a.tun == b.tun && slices.Equal(a.addresses, b.addresses) && slices.Equal(a.guests, b.guests)
+	return a.tun == b.tun && slices.Equal(a.addresses, b.addresses) && slices.Equal(a.shared, b.shared) && slices.Equal(a.virtual, b.virtual)
 }
 
 // icsHost is this PC's own address on a mobile hotspot, or on another
@@ -37,13 +38,7 @@ var icsHost = netip.MustParsePrefix("192.168.137.1/32")
 
 // current reads the network. The TUN is known by the GUID Xray gives its
 // adapter, the MD5 of its name, as any adapter can be renamed, the PC's own
-// network's too.
-//
-// A guest's is one Hyper-V makes for a virtual switch this PC is on: WSL2's,
-// the Default Switch, a NAT or an internal one. It has a Hyper-V MAC address,
-// where an external switch's, this PC's own way out, has the network
-// card's. So has the card of a PC that is itself a virtual machine, which
-// has another driver, Microsoft Hyper-V Network Adapter.
+// network's too, and its own cards as a virtual machine by their driver.
 func current() (network, error) {
 	var now network
 	sum := md5.Sum([]byte(tunName))
@@ -73,17 +68,18 @@ func current() (network, error) {
 				own = append(own, netip.PrefixFrom(ip, ip.BitLen()))
 			}
 		}
-		mac := a.PhysicalAddress[:min(a.PhysicalAddressLength, 3)]
 		switch {
 		case a.IfType == propVirtual && windows.BytePtrToString(a.AdapterName) == guid:
 			slices.SortFunc(own, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
 			now.tun, now.addresses = a.Luid, own
-		case slices.Equal(mac, []byte{0x00, 0x15, 0x5d}) && !strings.HasPrefix(windows.UTF16PtrToString(a.Description), "Microsoft Hyper-V"),
-			slices.Contains(own, icsHost):
-			now.guests = append(now.guests, a.Luid)
+		case slices.Contains(own, icsHost):
+			now.shared = append(now.shared, a.Luid)
+		case strings.HasPrefix(windows.UTF16PtrToString(a.Description), "Microsoft Hyper-V Network Adapter"):
+			now.virtual = append(now.virtual, a.Luid)
 		}
 	}
-	slices.Sort(now.guests)
+	slices.Sort(now.shared)
+	slices.Sort(now.virtual)
 	return now, nil
 }
 
