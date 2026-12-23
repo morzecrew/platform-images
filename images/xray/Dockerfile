@@ -4,7 +4,7 @@
 # version form, as image tags too, so the version comes from GitHub releases,
 # where they are marked.
 # renovate: datasource=github-releases depName=XTLS/Xray-core extractVersion=^v(?<version>.+)$
-ARG XRAY_VERSION=26.11.9
+ARG XRAY_VERSION=26.12.22
 # The commit the release tag names, here and in docker-bake.hcl, moved by hand
 # with the version: the build refuses a tag that has moved. By hand:
 # `git ls-remote https://github.com/XTLS/Xray-core.git 'refs/tags/v<version>*'`,

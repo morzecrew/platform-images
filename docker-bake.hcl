@@ -460,7 +460,7 @@ target "pgbouncer" {
 # which is which.
 # renovate: datasource=github-releases depName=XTLS/Xray-core extractVersion=^v(?<version>.+)$
 variable "XRAY_VERSION" {
-  default = "26.11.9"
+  default = "26.12.22"
 }
 
 # xray built from the source of the commit the release tag names, with
