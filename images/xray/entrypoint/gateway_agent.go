@@ -6,11 +6,9 @@ package main
 // both, and so is a subscription prefix two groups share), and brings Xray's
 // device inbounds and routing to that through Xray's API, with no restart:
 // users added and removed, the routing replaced when a prefix changed, then
-// read back. A removed device still connected restarts Xray on a config
-// resolved from the new lists: the API cannot cut a user's open connections,
-// and Hysteria2 takes new requests on one that logged in. Each round's state,
-// with the leg each group's balancer picks, goes to XRAY_GATEWAY_STATUS,
-// which gateway-status reads.
+// read back. Xray cuts a removed device's open connections itself. Each
+// round's state, with the leg each group's balancer picks, goes to
+// XRAY_GATEWAY_STATUS, which gateway-status reads.
 
 import (
 	"bytes"
@@ -77,14 +75,8 @@ var (
 	gwDropped []string // what the last union dropped, as the status names it
 	gwLastErr error    // the last round's, which could not reach the API
 	gwRound   time.Time
-	// A restart that failed, tried again each round till it succeeds: the
-	// devices it was to cut are gone from Xray's users by then, so no later
-	// round would see them removed.
+	// A restart that failed, tried again each round till it succeeds.
 	gwRestartDue bool
-	// The devices removed, or sent to be, and not yet found offline, by
-	// inbound tag and email, with the id or password each had there: kept
-	// from round to round till an online check answers, or Xray is replaced.
-	gwPending = map[[2]string]string{}
 )
 
 // The status file, for gateway-status, the relay's tasks and its facts.
@@ -497,8 +489,8 @@ func usersDiff(old, now []gwUser) (added, removed int) {
 // gatewayApply brings each device inbound to gw.users, which it reads back
 // from Xray first, so a round also mends what an earlier one left undone;
 // replaces the routing when the prefixes changed, then reads it back; and
-// reports whether Xray is to restart: a removed device is still connected,
-// or the routing read back is not the one sent, twice.
+// reports whether Xray is to restart: the routing read back is not the one
+// sent, twice.
 func gatewayApply() (bool, error) {
 	// What each inbound is to hold, by email: an id, or a password.
 	wants := map[string]map[string]string{}
@@ -528,10 +520,6 @@ func gatewayApply() (bool, error) {
 			if held[u.email] != want[u.email] {
 				add = append(add, u)
 			}
-		}
-		// Pending before the call, which may remove some and fail.
-		for _, e := range rm {
-			gwPending[[2]string{in.tag, e}] = held[e]
 		}
 		// ponytail: one rmu per inbound with every email on its command line;
 		// split it once removals run into the thousands. "--" ends the
@@ -566,7 +554,6 @@ func gatewayApply() (bool, error) {
 			return false, fmt.Errorf("the %s inbound does not hold the users sent to it", tag)
 		}
 	}
-	restart := false
 	routing := gatewayRouting(gw.groups, gw.opts, gw.prefixes)
 	sent, _ := json.Marshal(routing)
 	for try := 0; ; try++ {
@@ -582,44 +569,14 @@ func gatewayApply() (bool, error) {
 		}
 		if same {
 			gw.routing = string(sent) // installed once read back
-			break
+			return false, nil
 		}
 		if try > 0 {
 			fmt.Fprintln(os.Stderr, "gateway: the routing Xray holds is not the one sent, after a replace: restarting Xray on it")
-			restart = true
-			break
+			return true, nil
 		}
 		fmt.Fprintln(os.Stderr, "gateway: the routing Xray holds is not the gateway's: replacing it")
 	}
-	// Back as it was in its own inbound only: another one wanting the same
-	// id, as a VLESS inbound does while a keyed one moves to passwords,
-	// leaves a Hysteria2 connection logged in by it.
-	for k, id := range gwPending {
-		if wants[k[0]][k[1]] == id {
-			delete(gwPending, k)
-		}
-	}
-	if len(gwPending) > 0 {
-		online, err := onlineUsers()
-		if err != nil {
-			return false, err
-		}
-		var cut []string
-		for k := range gwPending {
-			if online[k[1]] && !slices.Contains(cut, k[1]) {
-				cut = append(cut, k[1])
-			}
-		}
-		slices.Sort(cut)
-		// Offline, they are done; online, the restart cuts them, and is tried
-		// again till it does (gwRestartDue).
-		clear(gwPending)
-		if len(cut) > 0 {
-			fmt.Fprintf(os.Stderr, "gateway: %s removed while connected: restarting Xray, which alone cuts a user's open connections\n", strings.Join(cut, ", "))
-			restart = true
-		}
-	}
-	return restart, nil
 }
 
 // adding is the inbound as adu takes it, with the users to add: adu needs
@@ -699,25 +656,6 @@ func rulesHeld(routing map[string]any) (bool, error) {
 		}
 	}
 	return true, nil
-}
-
-// onlineUsers is every user Xray counts online, by email.
-func onlineUsers() (map[string]bool, error) {
-	out, err := xrayAPI(nil, "statsgetallonlineusers")
-	if err != nil {
-		return nil, err
-	}
-	var r struct {
-		Users []string `json:"users"`
-	}
-	if err := json.Unmarshal(out, &r); err != nil {
-		return nil, errors.New("xray api statsgetallonlineusers answered something that is not its users")
-	}
-	online := map[string]bool{}
-	for _, u := range r.Users {
-		online[strings.TrimSuffix(strings.TrimPrefix(u, "user>>>"), ">>>online")] = true
-	}
-	return online, nil
 }
 
 // runXrayAPI runs `xray api <command> --server=<the config's API> args...`,

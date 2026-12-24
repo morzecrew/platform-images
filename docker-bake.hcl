@@ -460,7 +460,7 @@ target "pgbouncer" {
 # which is which.
 # renovate: datasource=github-releases depName=XTLS/Xray-core extractVersion=^v(?<version>.+)$
 variable "XRAY_VERSION" {
-  default = "26.11.9"
+  default = "26.12.22"
 }
 
 # xray built from the source of the commit the release tag names, with
@@ -487,8 +487,8 @@ target "xray" {
   labels     = label("xray", XRAY_VERSION)
   args = {
     XRAY_VERSION      = XRAY_VERSION
-    XRAY_COMMIT       = "676eaf66f8f05d4d558ee7a74b4736623d3feeb9"
-    XRAY_IMAGE_DIGEST = "sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab"
+    XRAY_COMMIT       = "cb0b20ee851d7fd68a903756b0c6ae3cd6486349"
+    XRAY_IMAGE_DIGEST = "sha256:79bff179bca033e4ffd65b44ff194561330e1514ebf55a9da44aadd6a195afb7"
     # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
     GO_VERSION        = "1.27.5"
     # The windows payload's wintun.dll: the zip's sha256, as wintun.net

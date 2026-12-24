@@ -1,0 +1,21 @@
+diff --git a/transport/internet/hysteria/hub.go b/transport/internet/hysteria/hub.go
+index 5519c05..45190e9 100644
+--- a/transport/internet/hysteria/hub.go
++++ b/transport/internet/hysteria/hub.go
+@@ -73,6 +73,16 @@ func (h *httpHandler) AuthHTTP(w http.ResponseWriter, r *http.Request) bool {
+ 			h.user = user
+ 
+ 			conn := h.conn
++			if user != nil {
++				// A user removed through the API: close the connection that
++				// logged in as it, whose every new request fails from then on.
++				// Left open, the client keeps sending on it, and stays shut out
++				// even once the user is added back.
++				stop := context.AfterFunc(user.Account.(*account.MemoryAccount).Ctx, func() {
++					_ = conn.CloseWithError(closeErrCodeOK, "")
++				})
++				context.AfterFunc(h.ctx, func() { stop() })
++			}
+ 			quicParams := h.quicParams
+ 			switch quicParams.Congestion {
+ 			case "reno":

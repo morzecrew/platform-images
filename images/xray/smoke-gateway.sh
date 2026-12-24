@@ -158,8 +158,7 @@ chmod 0400 "${S}/servers"
 printf '{"$gateway": {"servers": "/run/secrets/servers", "probeURL": "http://127.0.0.1:%s/", "listen": "127.0.0.1"}}\n' "${EXIT_A}" >"${WORK}/relay/gateway.json"
 cat >"${WORK}/relay/xray.json" <<-EOF
 	{"log": {"loglevel": "warning"},
-	 "api": {"tag": "api", "listen": "127.0.0.1:${API}", "services": ["HandlerService", "RoutingService", "StatsService"]},
-	 "stats": {}, "policy": {"levels": {"0": {"statsUserOnline": true}}},
+	 "api": {"tag": "api", "listen": "127.0.0.1:${API}", "services": ["HandlerService", "RoutingService"]},
 	 "inbounds": [
 	  {"tag": "devices", "listen": "127.0.0.1", "port": ${RELAY}, "protocol": "vless",
 	   "settings": {"clients": {"\$gatewayClients": "vless"}, "flow": "xtls-rprx-vision", "decryption": "none"},
@@ -178,18 +177,17 @@ cat >"${WORK}/relay/xray.json" <<-EOF
 EOF
 
 # The devices: an http inbound each, through the relay by REALITY or
-# Hysteria2, from 127.0.0.2: Xray counts no user online from 127.0.0.1, and
-# the agent tells a removed device still connected by that count.
+# Hysteria2.
 reality() { # <tag> <id>
-	printf '{"tag": "%s", "sendThrough": "127.0.0.2", "protocol": "vless", "settings": {"address": "127.0.0.1", "port": %s, "id": "%s", "encryption": "none", "flow": "xtls-rprx-vision"}, "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {"serverName": "relay.test", "fingerprint": "chrome", "password": "%s", "shortId": "0a1b"}}}' \
+	printf '{"tag": "%s", "protocol": "vless", "settings": {"address": "127.0.0.1", "port": %s, "id": "%s", "encryption": "none", "flow": "xtls-rprx-vision"}, "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {"serverName": "relay.test", "fingerprint": "chrome", "password": "%s", "shortId": "0a1b"}}}' \
 		"$1" "${RELAY}" "$2" "${PBK_R}"
 }
 hy2() { # <tag> <id>
-	printf '{"tag": "%s", "sendThrough": "127.0.0.2", "protocol": "hysteria", "settings": {"version": 2, "address": "127.0.0.1", "port": %s}, "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": "relay.test", "alpn": ["h3"], "certificates": [{"usage": "verify", "certificateFile": "/run/secrets/tls.crt"}]}, "hysteriaSettings": {"version": 2, "auth": "%s"}}}' \
+	printf '{"tag": "%s", "protocol": "hysteria", "settings": {"version": 2, "address": "127.0.0.1", "port": %s}, "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": "relay.test", "alpn": ["h3"], "certificates": [{"usage": "verify", "certificateFile": "/run/secrets/tls.crt"}]}, "hysteriaSettings": {"version": 2, "auth": "%s"}}}' \
 		"$1" "${RELAY_HY2}" "$2"
 }
 hy2k() { # <tag> <auth>: to the keyed inbound, its certificate pinned
-	printf '{"tag": "%s", "sendThrough": "127.0.0.2", "protocol": "hysteria", "settings": {"version": 2, "address": "127.0.0.1", "port": %s}, "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": "relay.test", "alpn": ["h3"], "pinnedPeerCertSha256": "%s"}, "hysteriaSettings": {"version": 2, "auth": "%s"}}}' \
+	printf '{"tag": "%s", "protocol": "hysteria", "settings": {"version": 2, "address": "127.0.0.1", "port": %s}, "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": "relay.test", "alpn": ["h3"], "pinnedPeerCertSha256": "%s"}, "hysteriaSettings": {"version": 2, "auth": "%s"}}}' \
 		"$1" "${RELAY_HY2K}" "${PIN_R}" "$2"
 }
 ins="" outs="" rules=""
@@ -392,34 +390,31 @@ refused "phone@b, dropped with it" "${PB_R}"
 list "${LIST_A}" "${PHONE_A} phone ${TOK_PA:0:12}"
 expect_get "phone@b back once the copy is gone" "${PB_R}" exit-B
 
-# Removing a device that is connected: the API can't cut its connection, so
-# the agent restarts Xray on the new lists.
-curl --noproxy '' -sN -m 60 -x "http://127.0.0.1:${PA_R}" http://exit.test/slow >"${WORK}/slow" &
-PIDS+=($!)
-sleep 4
-before="$(wc -c <"${WORK}/slow")"
-[ "${before}" -gt 0 ] || fail "the download through phone@a did not start"
-list "${LIST_A}"
-for _ in $(seq 1 20); do
-	[ "$(starts)" -ge 2 ] && break
-	sleep 1
+# Removing a device that is connected: Xray cuts its open connections as the
+# API removes it, with no restart, so another device's stay open.
+declare -A slow=([phone@a by REALITY]="${PA_R}" [phone@a by Hysteria2]="${PA_H}" [phone@b]="${PB_R}")
+for way in "${!slow[@]}"; do
+	curl --noproxy '' -sN -m 60 -x "http://127.0.0.1:${slow[${way}]}" http://exit.test/slow >"${WORK}/slow-${slow[${way}]}" &
+	PIDS+=($!)
 done
-[ "$(starts)" -ge 2 ] || fail "phone@a was removed while connected, and Xray did not restart"
-case "$("${ENGINE}" logs "${CTR}-relay" 2>&1)" in
-*"phone@a removed while connected: restarting Xray"*) ;;
-*) fail "the restart did not say why" ;;
-esac
-echo "ok: phone@a removed while connected restarts Xray"
+size() { wc -c <"${WORK}/slow-$1"; }
 sleep 4
-after="$(wc -c <"${WORK}/slow")"
+for way in "${!slow[@]}"; do
+	[ "$(size "${slow[${way}]}")" -gt 0 ] || fail "the download of ${way} did not start"
+done
+list "${LIST_A}"
+sleep 6
+a_r="$(size "${PA_R}")" a_h="$(size "${PA_H}")" b_r="$(size "${PB_R}")"
 sleep 3
-later="$(wc -c <"${WORK}/slow")"
-[ "${after}" = "${later}" ] || fail "phone@a's download kept flowing after the restart (${after}, then ${later} bytes)"
-echo "ok: phone@a's open download is cut (${before} bytes before, ${after} after)"
+[ "${a_r}" = "$(size "${PA_R}")" ] || fail "phone@a's download by REALITY kept flowing after its removal"
+[ "${a_h}" = "$(size "${PA_H}")" ] || fail "phone@a's download by Hysteria2 kept flowing after its removal"
+[ "${b_r}" -lt "$(size "${PB_R}")" ] || fail "phone@b's download stopped when phone@a was removed"
+[ "$(starts)" = 1 ] || fail "Xray restarted to remove phone@a"
+echo "ok: phone@a removed while connected loses its open downloads, and phone@b keeps its own, with no restart"
 refused "phone@a by REALITY after its removal" "${PA_R}"
 refused "phone@a by Hysteria2 after its removal" "${PA_H}"
 refused "phone@a by its derived Hysteria2 password after its removal" "${PA_K}"
-expect_get "phone@b unaffected, from the restart's config" "${PB_R}" exit-B
+expect_get "phone@b unaffected" "${PB_R}" exit-B
 expect_get "phone@b by Hysteria2 too" "${PB_H}" exit-B
 
 # Group b's only server down: b gets nothing, never a's exit; a is unaffected.

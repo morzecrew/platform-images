@@ -15,7 +15,7 @@ Windows](#on-windows)).
 
 | | |
 |---|---|
-| Image | `ghcr.io/morzecrew/xray:26.10.31` |
+| Image | `ghcr.io/morzecrew/xray:26.12.22` |
 | Tag | Upstream's version, stable releases only |
 | User | `65532:65532` (`nonroot`), never root |
 | Base | `gcr.io/distroless/static-debian13:nonroot` |
@@ -32,7 +32,7 @@ one project uses it. See "Admissions on record" there and
 ```yaml
 services:
   xray:
-    image: ghcr.io/morzecrew/xray:26.10.31
+    image: ghcr.io/morzecrew/xray:26.12.22
     read_only: true
     tmpfs:
       - /run/xray:uid=65532,gid=65532,mode=0700
@@ -747,7 +747,7 @@ scheme's key. It is read from the file, so it never reaches a command line.
 
 ```sh
 docker run --rm -v ./secrets/subscription_signing_key:/run/secrets/subscription_signing_key:ro \
-  ghcr.io/morzecrew/xray:26.11.9 subscription-pin /run/secrets/subscription_signing_key
+  ghcr.io/morzecrew/xray:26.12.22 subscription-pin /run/secrets/subscription_signing_key
 ```
 
 ## A dotdash relay's gateway
@@ -878,15 +878,11 @@ second after Xray starts and every `XRAY_GATEWAY_INTERVAL` from then on:
    changed, the routing is replaced (`adrules`), balancers and all; every
    round it is read back (`lsrules`): the rules' tags are the ones sent, the
    last to `block`. Rules that differ are replaced again; still different,
-   Xray restarts.
-5. **A restart, for a removed device still connected.** The API cannot cut a
-   user's open connections, and Hysteria2 takes new requests on one that
-   logged in, so when a removed device is still online
-   (`statsgetallonlineusers`), Xray restarts on the config resolved again from
-   the lists in memory, tested first as a subscription's is. Every device's
-   connections drop. A restart whose config fails is tried again every round
-   till it passes. Xray counts nobody online from `127.0.0.1`.
-6. **Each balancer's pick**, from one `bi -json` call for every group
+   Xray restarts on the config resolved again from the lists in memory, tested
+   first as a subscription's is, and every device's connections drop. A restart
+   whose config fails is tried again every round till it passes. Removing a
+   device restarts nothing: Xray cuts its open connections, and only those.
+5. **Each balancer's pick**, from one `bi -json` call for every group
    (`GetBalancerInfo`): the leg its override names when one is set, else
    the one `leastPing` picks on the observatory's last probes. A round that
    restarts Xray skips it.
@@ -939,20 +935,16 @@ gateway: last round 12 s ago
 **The log** says when a group changes state, how many devices a round added
 and removed, what it dropped, and why Xray restarts, naming devices, never an
 id or a token: `gateway: group b down: no leg answers (b.example.com: 503
-Service Unavailable)`, `gateway: phone@a removed while connected: restarting
-Xray`.
+Service Unavailable)`, `gateway: devices: 0 added, 1 removed`.
 
 **What the rest of the config holds.** Xray merges `-confdir` files, a later
 file's outbounds before the earlier ones' and its routing in place of theirs,
 so no other file may hold `outbounds`, `routing`, `observatory` or
-`burstObservatory`. The devices are added and removed through Xray's API, and
-a removed device still connected is told by its online count, so the config
-needs:
+`burstObservatory`. The devices are added and removed through Xray's API, so
+the config needs:
 
 ```json
-"api": {"tag": "api", "listen": "127.0.0.1:10085", "services": ["HandlerService", "RoutingService", "StatsService"]},
-"stats": {},
-"policy": {"levels": {"0": {"statsUserOnline": true}}}
+"api": {"tag": "api", "listen": "127.0.0.1:10085", "services": ["HandlerService", "RoutingService"]}
 ```
 
 Each of these exits 78. The message names the file and the line, never what
@@ -968,9 +960,8 @@ is on the line:
   its list; no `servers`.
 - `$gateway` anywhere but a file's top level, or in two files; `outbounds`,
   `routing`, `observatory` or `burstObservatory` in another file.
-- No API on a loopback address with the three services, no `stats`, or no
-  `statsUserOnline` at level 0, taking the file Xray takes each from: the last
-  in name order.
+- No API on a loopback address with the two services, taking the file Xray
+  takes it from: the last in name order.
 - `$gatewayClients` with no `$gateway`; a word other than `vless` and
   `hysteria`; an object other than `{"hysteria": <absolute path>}`, or one
   whose key file is not 64 lowercase hex characters; anywhere but a VLESS
@@ -1128,7 +1119,7 @@ only text can produce, such as morzer's `hex` with length 128.
 
 ```sh
 docker run --rm -v ./secrets/vless_seed:/run/secrets/vless_seed:ro \
-  ghcr.io/morzecrew/xray:26.10.31 vless-encryption /run/secrets/vless_seed
+  ghcr.io/morzecrew/xray:26.12.22 vless-encryption /run/secrets/vless_seed
 ```
 
 A bad seed file exits 78 here too.
@@ -1143,7 +1134,7 @@ so it never shows on a command line.
 
 ```sh
 docker run --rm -v ./secrets/relay_seed:/run/secrets/relay_seed:ro \
-  ghcr.io/morzecrew/xray:26.11.9 relay-id /run/secrets/relay_seed r1 0123456789abcdef
+  ghcr.io/morzecrew/xray:26.12.22 relay-id /run/secrets/relay_seed r1 0123456789abcdef
 ```
 
 A seed file that is not 64 lowercase hex characters exits 78; a name or a
@@ -1208,7 +1199,7 @@ and nothing else, for the tasks that print devices' links.
 
 ```sh
 docker run --rm -v ./secrets/hysteria2_seed:/run/secrets/hysteria2_seed:ro \
-  ghcr.io/morzecrew/xray:26.11.9 hysteria2-pin /run/secrets/hysteria2_seed example.com
+  ghcr.io/morzecrew/xray:26.12.22 hysteria2-pin /run/secrets/hysteria2_seed example.com
 ```
 
 ### A device's Hysteria2 password
@@ -1221,7 +1212,7 @@ so it shows in the host's `ps` while the command runs; the derivation is one
 
 ```sh
 docker run --rm -v ./secrets/hysteria2_key:/run/secrets/hysteria2_key:ro \
-  ghcr.io/morzecrew/xray:26.11.9 hysteria2-auth /run/secrets/hysteria2_key 3f2c1f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f
+  ghcr.io/morzecrew/xray:26.12.22 hysteria2-auth /run/secrets/hysteria2_key 3f2c1f0e-8a4b-4c1d-9e2f-0a1b2c3d4e5f
 ```
 
 For both, a seed or key file that is not 64 lowercase hex characters exits
@@ -1244,7 +1235,7 @@ so the key never shows in `/proc/<pid>/cmdline` or in the host's `ps`.
 
 ```sh
 docker run --rm -v ./secrets/reality_key:/run/secrets/reality_key:ro \
-  ghcr.io/morzecrew/xray:26.10.31 reality-password /run/secrets/reality_key
+  ghcr.io/morzecrew/xray:26.12.22 reality-password /run/secrets/reality_key
 ```
 
 The file is decoded with the call Xray makes for `privateKey`, so any file the
@@ -1260,7 +1251,7 @@ it, exits 2 with a usage line, and the argument is not repeated.
 
 ## Key exchange
 
-What each protocol does for its session keys at Xray 26.11.9
+What each protocol does for its session keys at Xray 26.12.22
 ([Spec 0008](../../.telltale/specs/0008-proxy-key-exchanges-are-stated-and-three-are-tested/design.md)), in the root README's
 words. Key exchange is not authentication: a hybrid exchange under a classical
 certificate or key leaves the peer's identity classical.
@@ -1863,9 +1854,9 @@ Any first argument other than `run`, `healthcheck`, `fetch`, `dial`,
 upstream's tools work:
 
 ```sh
-docker run --rm ghcr.io/morzecrew/xray:26.10.31 uuid
-docker run --rm ghcr.io/morzecrew/xray:26.10.31 vlessenc
-docker run --rm ghcr.io/morzecrew/xray:26.10.31 x25519
+docker run --rm ghcr.io/morzecrew/xray:26.12.22 uuid
+docker run --rm ghcr.io/morzecrew/xray:26.12.22 vlessenc
+docker run --rm ghcr.io/morzecrew/xray:26.12.22 x25519
 ```
 
 `run` with more arguments passes them to both `xray run -test` and `xray run`,
@@ -1880,9 +1871,10 @@ upstream builds its image (its `.github/docker/Dockerfile`: the same flags, on
 
 | Patch | What |
 | --- | --- |
-| [`01-reality-rst.patch`](patches/01-reality-rst.patch) | REALITY passes its target's TCP reset on to the client, as the target sent it. In `github.com/xtls/reality`, as of the version 26.11.9 vendors. |
+| [`01-reality-rst.patch`](patches/01-reality-rst.patch) | REALITY passes its target's TCP reset on to the client, as the target sent it. In `github.com/xtls/reality`, as of the version 26.12.22 vendors. |
 | [`02-freedom-dokodemo-rst.patch`](patches/02-freedom-dokodemo-rst.patch) | The same for a `dokodemo-door` handing TCP on through a `freedom` outbound, as a gate in front of REALITY does: a reset from the destination reaches the client as a reset. |
 | [`03-unix-socket-stale.patch`](patches/03-unix-socket-stale.patch) | An inbound listening on a Unix socket takes over a socket file nothing listens on, one a killed Xray left, where the bind failed on it until the file was removed. A socket that still answers a connection stays, whoever holds it, and so does anything at the path that isn't a socket: the bind fails on them as before. The lock file (`<path>.lock`) now stays when Xray releases it, so every Xray locks the same inode and no two can hold the lock for one path. |
+| [`04-hysteria-removed-user.patch`](patches/04-hysteria-removed-user.patch) | Removing a Hysteria2 user through the API closes the QUIC connections that logged in as it. Xray fails every request on one from then on but leaves it open, so the client kept using it and stayed shut out even once the user was added back. |
 
 ## Versions
 
@@ -1987,7 +1979,8 @@ them; a new release is moved by hand, both values at once, in
   through the API by REALITY and Hysteria2 with no restart, reach their own
   group's exit and subscriptions, and are kept from the internal names; a
   device added gets in; an id two groups share is dropped from both; one
-  removed while connected restarts Xray and loses its open download; a
+  removed while connected loses its open downloads, by both protocols, with no
+  restart and nobody else's cut; a
   device gets in by Hysteria2 to an inbound of the relay's own certificate and
   key, pinned and by its derived password, and not by its UUID; a group
   whose server is down, also before the first round, or answers it has no

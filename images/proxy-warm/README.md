@@ -60,7 +60,7 @@ services:
       timeout: 5s
 
   gate:
-    image: ghcr.io/morzecrew/xray:26.11.9
+    image: ghcr.io/morzecrew/xray:26.12.22
     environment:
       XRAY_UPSTREAM_ALIASES: warm=socks5://warm:1080
     secrets: [upstreams]

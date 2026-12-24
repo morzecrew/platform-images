@@ -18,16 +18,15 @@ import (
 )
 
 // fakeAPI stands in for `xray api` as the agent runs it: the users each
-// inbound holds, the routing, who is online, and what each balancer picks,
-// with every call kept.
+// inbound holds, the routing, and what each balancer picks, with every call
+// kept.
 type fakeAPI struct {
 	users   map[string]map[string]string // inbound tag -> email -> id
 	flows   map[string]string            // email -> the flow adu gave it
 	rules   []string                     // the rules' tags, as lsrules lists them
 	last    string                       // the outbound tag of the last rule
-	online  map[string]bool
-	picks   map[string]string // balancer -> the tag leastPing picks, "" for none alive
-	pinned  map[string]string // balancer -> its override, as `xray api bo` sets one
+	picks   map[string]string            // balancer -> the tag leastPing picks, "" for none alive
+	pinned  map[string]string            // balancer -> its override, as `xray api bo` sets one
 	calls   []string
 	fail    string // a command that fails
 	ignored bool   // adrules answers ok and changes nothing
@@ -149,17 +148,6 @@ func (f *fakeAPI) api(stdin []byte, args ...string) ([]byte, error) {
 			out = append(append(out, b...), "\n\n"...)
 		}
 		return out, nil
-	case "statsgetallonlineusers":
-		if len(f.online) == 0 {
-			return []byte("{}\n"), nil
-		}
-		var r struct {
-			Users []string `json:"users"`
-		}
-		for _, e := range slices.Sorted(maps.Keys(f.online)) {
-			r.Users = append(r.Users, "user>>>"+e+">>>online")
-		}
-		return json.Marshal(r)
 	}
 	return []byte("ok\n"), nil
 }
@@ -203,8 +191,8 @@ func gwAgent(t *testing.T) (*fakeAPI, fakeLists, string) {
 	if err := gatewaySettings(); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeAPI{users: map[string]map[string]string{}, flows: map[string]string{}, online: map[string]bool{}, silent: map[string]bool{}}
-	gwPending, geoRestartDue = map[[2]string]string{}, false
+	f := &fakeAPI{users: map[string]map[string]string{}, flows: map[string]string{}, silent: map[string]bool{}}
+	geoRestartDue = false
 	lists := fakeLists{}
 	oldAPI, oldFetch, oldReload := xrayAPI, gwFetch, gwReload
 	xrayAPI, gwFetch = f.api, lists.fetch
@@ -362,7 +350,7 @@ func TestGatewayRounds(t *testing.T) {
 		t.Errorf("a round with no change called %v", f.calls)
 	}
 
-	// Round 3: a's list drops phone, which is not connected; b goes down.
+	// Round 3: a's list drops phone, with no restart; b goes down.
 	lists[10901] = struct {
 		code int
 		body string
@@ -371,7 +359,7 @@ func TestGatewayRounds(t *testing.T) {
 	f.calls = nil
 	logs = stderr(t, func() {
 		if gatewayRound("", "", nil) {
-			t.Error("a restart for a device that is not connected")
+			t.Error("a restart for a removed device")
 		}
 	})
 	if !strings.Contains(logs, "gateway: group b down: no leg answers (b.example.com: no answer") {
@@ -384,60 +372,7 @@ func TestGatewayRounds(t *testing.T) {
 		t.Error("a's prefix went and the routing was not replaced")
 	}
 
-	// Round 4: laptop goes while connected: Xray restarts on the new lists.
-	lists[10901] = struct {
-		code int
-		body string
-	}{200, list()}
-	f.online["laptop@a"] = true
-	f.calls = nil
-	logs = stderr(t, func() {
-		if !gatewayRound("", "", nil) {
-			t.Error("no restart for a removed device still connected")
-		}
-	})
-	if !strings.Contains(logs, "laptop@a removed while connected: restarting Xray") || !slices.Contains(f.calls, "reload") {
-		t.Errorf("logs %q, calls %v", logs, f.calls)
-	}
-	if slices.ContainsFunc(gw.users, func(u gwUser) bool { return u.email == "laptop@a" }) {
-		t.Error("the restart's config would still hold laptop@a")
-	}
-
-	// A restart that fails is tried again the next round, which sees no
-	// removal of its own: laptop@a is gone from Xray's users by then.
-	f.calls = nil
-	reloads := 0
-	gwReload = func(string, string, []string) error {
-		if reloads++; reloads == 1 {
-			return errors.New("xray run -test refused the configuration")
-		}
-		return nil
-	}
-	lists[10901] = struct {
-		code int
-		body string
-	}{200, list(devC + " laptop")}
-	gatewayRound("", "", nil)
-	lists[10901] = struct {
-		code int
-		body string
-	}{200, list()}
-	logs = stderr(t, func() {
-		if gatewayRound("", "", nil) {
-			t.Error("a failed restart reported as one")
-		}
-	})
-	if !strings.Contains(logs, "the restart is tried again next round") {
-		t.Errorf("logs %q", logs)
-	}
-	if !gatewayRound("", "", nil) || reloads != 2 {
-		t.Errorf("the failed restart was not tried again: %d reloads", reloads)
-	}
-	if gatewayRound("", "", nil) || reloads != 2 {
-		t.Errorf("a restart once one succeeded: %d reloads", reloads)
-	}
-
-	// Round 5: b's server answers that it has no list for this relay: its
+	// Round 4: b's server answers that it has no list for this relay: its
 	// devices go.
 	lists[10902] = struct {
 		code int
@@ -451,7 +386,7 @@ func TestGatewayRounds(t *testing.T) {
 		t.Errorf("status %+v", st.Groups[1])
 	}
 
-	// Round 5b: b's server answers a 200 that is no list: b is down, not
+	// Round 4b: b's server answers a 200 that is no list: b is down, not
 	// refused, and keeps what it had (none, after the 404).
 	lists[10902] = struct {
 		code int
@@ -462,7 +397,7 @@ func TestGatewayRounds(t *testing.T) {
 		t.Errorf("a 200 that is no list: %+v", st.Groups[1])
 	}
 
-	// Round 6: the API doesn't answer: said, the round's time kept, and the
+	// Round 5: the API doesn't answer: said, the round's time kept, and the
 	// next round sooner.
 	before := readStatus(t, status).Round
 	f.fail = "inbounduser"
@@ -479,8 +414,7 @@ func TestGatewayRounds(t *testing.T) {
 }
 
 // What Xray's CLI leaves undone with a 0 exit fails the round, which the
-// next one mends; a name may start with a dash; and a removed device stays
-// pending till an online check answers.
+// next one mends; and a name may start with a dash.
 func TestGatewayMutationsAreReadBack(t *testing.T) {
 	f, lists, status := gwAgent(t)
 	lists[10902] = struct {
@@ -509,24 +443,13 @@ func TestGatewayMutationsAreReadBack(t *testing.T) {
 		t.Errorf("the next round did not mend it: %v", f.users["devices"])
 	}
 
-	// -tablet goes, a name that starts with a dash, while the online check
-	// fails: pending, it is checked the round after, and is still connected.
+	// -tablet goes, a name that starts with a dash.
 	lists[10902] = struct {
 		code int
 		body string
 	}{200, list()}
-	f.fail = "statsgetallonlineusers"
 	if gatewayRound("", "", nil) || f.users["devices"]["-tablet@b"] != "" {
 		t.Errorf("devices holds %v", f.users["devices"])
-	}
-	f.fail, f.online["-tablet@b"] = "", true
-	f.calls = nil
-	if !gatewayRound("", "", nil) || !slices.Contains(f.calls, "reload") {
-		t.Errorf("a removal whose online check failed was forgotten: %v", f.calls)
-	}
-	f.calls = nil
-	if gatewayRound("", "", nil) || slices.Contains(f.calls, "statsgetallonlineusers") {
-		t.Errorf("checked again once Xray was replaced: %v", f.calls)
 	}
 }
 
@@ -583,7 +506,7 @@ func TestGeodataRestartTakesTheGatewaysDevices(t *testing.T) {
 		body string
 	}{200, list(devB + " tablet")}
 	if gatewayRound(gwTestSrc, run, nil) {
-		t.Fatal("a restart for a device that is not connected")
+		t.Fatal("a restart for a removed device")
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("pinned data")) }))
@@ -653,6 +576,28 @@ func TestGatewayRoutingReadBack(t *testing.T) {
 	if restart || !strings.Contains(logs, "is not the gateway's: replacing it") || f.last != "block" {
 		t.Errorf("restart %v, logs %q, last %s", restart, logs, f.last)
 	}
+
+	// A restart that fails is tried again the next round, whatever that
+	// round finds, till one succeeds.
+	reloads := 0
+	gwReload = func(string, string, []string) error {
+		if reloads++; reloads == 1 {
+			return errors.New("xray run -test refused the configuration")
+		}
+		return nil
+	}
+	f.ignored, f.last = true, "direct"
+	logs = stderr(t, func() { restart = gatewayRound("", "", nil) })
+	if restart || !strings.Contains(logs, "the restart is tried again next round") {
+		t.Errorf("a failed restart: restart %v, logs %q", restart, logs)
+	}
+	f.ignored = false
+	if !gatewayRound("", "", nil) || reloads != 2 {
+		t.Errorf("the failed restart was not tried again: %d reloads", reloads)
+	}
+	if gatewayRound("", "", nil) || reloads != 2 {
+		t.Errorf("a restart once one succeeded: %d reloads", reloads)
+	}
 }
 
 // Each group's status names the host of the leg its balancer picks, all
@@ -697,20 +642,16 @@ func TestGatewayPicks(t *testing.T) {
 		t.Errorf("bi failing: status %+v, next %v, logs %q", st, gwNext(), logs)
 	}
 
-	// phone removed while connected: the round restarts Xray, and asks it
-	// nothing; the next one does.
-	f.fail = ""
-	lists[10901] = struct {
-		code int
-		body string
-	}{200, list()}
-	f.online["phone@a"] = true
+	// A replace of the routing that doesn't hold: the round restarts Xray,
+	// and asks it nothing; the next one does.
+	f.fail, f.ignored, f.rules = "", true, []string{"block"}
 	f.calls = nil
 	stderr(t, func() {
 		if !gatewayRound("", "", nil) {
-			t.Error("no restart for a removed device still connected")
+			t.Error("no restart for a routing that doesn't hold")
 		}
 	})
+	f.ignored = false
 	if st := readStatus(t, status); st.Groups[0].Picked != "" || slices.Contains(f.calls, "bi") {
 		t.Errorf("a restarting round: picked %q, calls %v", st.Groups[0].Picked, f.calls)
 	}

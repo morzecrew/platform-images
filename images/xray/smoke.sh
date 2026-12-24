@@ -200,16 +200,15 @@ config() {
 		  "outbounds": [
 		    {"tag": "direct", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}},
 		    {"tag": "to-seeded", "protocol": "vless",
-		     "settings": {"vnext": [{"address": "127.0.0.1", "port": ${SEED_PORT},
-		                             "users": [{"id": {"\$file": "/run/secrets/vless_uuid"},
-		                                        "encryption": {"\$file": "/run/secrets/vless_encryption"}}]}]}},
+		     "settings": {"address": "127.0.0.1", "port": ${SEED_PORT},
+		                  "id": {"\$file": "/run/secrets/vless_uuid"}, "encryption": {"\$file": "/run/secrets/vless_encryption"}}},
 		    {"tag": "to-a", "protocol": "vless",
-		     "settings": {"vnext": [{"address": "127.0.0.1", "port": ${CLIENTS_PORT},
-		                             "users": [{"id": {"\$file": "/run/secrets/vless_uuid"}, "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
+		     "settings": {"address": "127.0.0.1", "port": ${CLIENTS_PORT},
+		                  "id": {"\$file": "/run/secrets/vless_uuid"}, "encryption": "none", "flow": "xtls-rprx-vision"},
 		     "streamSettings": {"network": "raw", "security": "reality", "realitySettings": ${reality_client}}},
 		    {"tag": "to-b", "protocol": "vless",
-		     "settings": {"vnext": [{"address": "127.0.0.1", "port": ${CLIENTS_PORT},
-		                             "users": [{"id": {"\$file": "/run/secrets/vless_uuid_b"}, "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
+		     "settings": {"address": "127.0.0.1", "port": ${CLIENTS_PORT},
+		                  "id": {"\$file": "/run/secrets/vless_uuid_b"}, "encryption": "none", "flow": "xtls-rprx-vision"},
 		     "streamSettings": {"network": "raw", "security": "reality", "realitySettings": ${reality_client}}},
 		    {"tag": "to-socks", "protocol": "socks", "settings": ${upstream}},
 		    {"tag": "to-http", "protocol": "http", "settings": {"\$proxy": "/run/secrets/proxy_http"}},
@@ -217,8 +216,8 @@ config() {
 		     "settings": {"redirect": "127.0.0.1:${TARGET_PORT}", "finalRules": [{"action": "allow"}]}},
 		    {"tag": "to-wg", "protocol": "wireguard", "settings": ${wireguard}},
 		    {"tag": "to-r", "protocol": "vless",
-		     "settings": {"vnext": [{"address": "127.0.0.1", "port": ${CLIENTS_PORT},
-		                             "users": [{"id": {"\$file": "/run/secrets/relay_id"}, "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
+		     "settings": {"address": "127.0.0.1", "port": ${CLIENTS_PORT},
+		                  "id": {"\$file": "/run/secrets/relay_id"}, "encryption": "none", "flow": "xtls-rprx-vision"},
 		     "streamSettings": {"network": "raw", "security": "reality", "realitySettings": ${reality_client}}},
 		    $(hy2_client to-h '{"$file": "/run/secrets/hy2_auth"}' "${HY2_PIN}"),
 		    $(hy2_client to-hu '{"$file": "/run/secrets/vless_uuid"}' "${HY2_PIN}"),
@@ -901,7 +900,7 @@ ALL_OUTPUT+="${logs}"
 # --- 9. a dotdash relay's gateway ---------------------------------------------
 
 # A relay's config as its template writes it: $gateway alone in a file, and
-# the device inbounds, the API and the online counts beside it. With no
+# the device inbounds and the API beside it. With no
 # network: what is proved here is that Xray takes every shape the generator
 # makes; section 13 carries traffic through one.
 # gw_config <dir> <gateway options>
@@ -910,8 +909,7 @@ gw_config() {
 	printf '{"$gateway": {"servers": "/run/secrets/gw_servers"%s}}\n' "${2:+, $2}" >"$1/gateway.json"
 	cat >"$1/xray.json" <<-EOF
 		{"log": {"loglevel": "warning"},
-		 "api": {"tag": "api", "listen": "127.0.0.1:10085", "services": ["HandlerService", "RoutingService", "StatsService"]},
-		 "stats": {}, "policy": {"levels": {"0": {"statsUserOnline": true}}},
+		 "api": {"tag": "api", "listen": "127.0.0.1:10085", "services": ["HandlerService", "RoutingService"]},
 		 "inbounds": [{"tag": "devices", "listen": "0.0.0.0", "port": 8443, "protocol": "vless",
 		   "settings": {"clients": {"\$gatewayClients": "vless"}, "flow": "xtls-rprx-vision", "decryption": {"\$vlessDecryption": "/run/secrets/vless_seed"}},
 		   "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {"target": "127.0.0.1:${TLS_PORT}", "serverNames": ["relay.test"],
@@ -1108,9 +1106,6 @@ refuse "a server line whose group name has a dash" \
 mkdir -p "${WORK}/gw-routing" && cp "${WORK}/gw-reality/"*.json "${WORK}/gw-routing/"
 printf '{"routing": {"rules": [{"network": "tcp,udp", "outboundTag": "direct"}]}, "outbounds": [{"tag": "direct", "protocol": "freedom"}]}\n' >"${WORK}/gw-routing/zz.json"
 refuse "a gateway beside a file of its own routing" "/etc/xray/zz.json holds outbounds, which only \$gateway may" "${WORK}/gw-routing"
-mkdir -p "${WORK}/gw-online" && cp "${WORK}/gw-reality/"*.json "${WORK}/gw-online/"
-sed -i 's#"statsUserOnline": true#"statsUserUplink": true#' "${WORK}/gw-online/xray.json"
-refuse "a gateway without online counts" '"policy": {"levels": {"0": {"statsUserOnline": true}}}' "${WORK}/gw-online"
 
 cn_config "${WORK}/cn-bad" /run/secrets/cn_bad
 refuse "a canary line whose port is 0" \
@@ -1218,8 +1213,8 @@ cat >"${WORK}/kx/10-xray.json" <<-EOF
 	  "outbounds": [
 	    {"tag": "direct", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}},
 	    {"tag": "to-kx", "protocol": "vless",
-	     "settings": {"vnext": [{"address": "127.0.0.1", "port": ${KX_REALITY_PORT},
-	                             "users": [{"id": "${kx_id}", "encryption": "none"}]}]},
+	     "settings": {"address": "127.0.0.1", "port": ${KX_REALITY_PORT},
+	                  "id": "${kx_id}", "encryption": "none"},
 	     "streamSettings": {"network": "raw", "security": "reality",
 	                        "realitySettings": {"serverName": "reality.test", "password": "${kx_public}", "shortId": "", "fingerprint": "chrome"}}}
 	  ],
