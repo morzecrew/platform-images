@@ -121,9 +121,9 @@ func (g *guests) hold() {
 	g.held = time.Now().UnixNano()
 	if g.xray != nil {
 		g.xray.leaving = true
+		log.Print("Xray is to stop: guests are held")
 	}
 	g.out()
-	log.Print("Xray is to stop: guests are held")
 }
 
 // watch waits for Xray to end, and takes the permit out, for good as far as

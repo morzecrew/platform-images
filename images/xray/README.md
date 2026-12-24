@@ -1681,7 +1681,8 @@ takes them out.
 
 - whatever the `xray.exe` beside `killswitch.exe` sends or takes;
 - loopback, and Xray's TUN, which must be named `dotdash`;
-- DHCP, DHCPv6 and neighbour discovery;
+- DHCP, a virtual machine's question to this PC included, DHCPv6 and neighbour
+  discovery;
 - the local network: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   link-local, multicast and broadcast. DNS, port 53, to a resolver there is
   dropped, as to any other, but for a mesh VPN's `100.100.100.100`;
@@ -1724,9 +1725,10 @@ switch.
   own nowhere. The entrypoint, before it stops Xray, asks by `POST /hold` on
   `KILLSWITCH_LISTEN`, which `XRAY_KILLSWITCH` names to it, and waits for the
   answer.
-- In 230 kills and crashes of Xray on a Windows 11 virtual machine, 100 of them
-  with every processor busy, with WSL2 sending 5000 datagrams a second, none left
-  by the PC's own network: 0 ms, where the smoke test fails above 10. With
+- In 260 kills and crashes of Xray on a Windows 11 virtual machine, 100 of them
+  with every processor busy, with a guest sending 5000 datagrams a second, WSL2
+  in 230 and a machine on the Default Switch in 30, none left by the PC's own
+  network: 0 ms, where the smoke test fails above 10. With
   `killswitch.exe` killed in the same instant as Xray, Windows alone takes the
   permit out: in 1 of 25 such kills guests' traffic left, for 80 ms.
 - While it is in, no filter tells where a guest's frame goes: Windows' routes do.

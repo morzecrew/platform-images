@@ -168,12 +168,10 @@ func run() error {
 			err = k.apply(now, false)
 			nowhere(deleteRoute)
 		}
-		if err == nil {
-			err = k.guests.follow(now, k.path, changed)
-		}
 		if err != nil {
 			return fmt.Errorf("the filters are not in: %w", err)
 		}
+		notify(changed) // for guests, below
 		log.Print("on: with Xray gone, nothing leaves around it")
 	} else {
 		if err := off(); err != nil {

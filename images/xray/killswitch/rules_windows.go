@@ -61,6 +61,7 @@ var (
 		netip.MustParsePrefix("224.0.0.0/4"), netip.MustParsePrefix("255.255.255.255/32"),
 		netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("ff00::/8"),
 	}
+	noAddress = netip.MustParsePrefix("0.0.0.0/32")
 	// Tailscale's, and its resolver.
 	tailnets   = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
 	meshResolv = netip.MustParsePrefix("100.100.100.100/32")
@@ -168,6 +169,10 @@ func rules(pin *runtime.Pinner, xray *blob, apps []*blob, tailnet bool, now netw
 			permit("neighbour discovery", weightPermit, ndp...)
 		} else {
 			permit("DHCP", weightPermit, udp, number(fieldLocalPort, typeUint16, 68), number(fieldRemotePort, typeUint16, 67))
+			// A guest's first question to this PC's DHCP server, before it has
+			// an address of the local network.
+			permit("DHCP from a guest", weightPermit, append(within(fieldRemoteAddress, false, noAddress),
+				udp, number(fieldLocalPort, typeUint16, 67), number(fieldRemotePort, typeUint16, 68))...)
 		}
 		if len(apps) > 0 {
 			var named []condition
