@@ -23,6 +23,7 @@ package main
 // nowhere until it has, by two routes, in within one ms.
 
 import (
+	"log"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -117,6 +118,7 @@ func (g *guests) hold() {
 		g.xray.leaving = true
 	}
 	g.out()
+	log.Print("Xray is to stop: guests are held")
 }
 
 // watch waits for Xray to end, and takes the permit out, for good as far as
