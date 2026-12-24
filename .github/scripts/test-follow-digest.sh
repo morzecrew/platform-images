@@ -49,11 +49,11 @@ git init -q
 git config user.email test@example.org
 git config user.name test
 
-pin() {
+pin() { # <version> <digest> [<FROM's flags, with a space after>]
 	cat >images/demo/Dockerfile <<EOF
 ARG DEMO_VERSION=$1
 ARG DEMO_IMAGE_DIGEST=$2
-FROM example.org/demo:v\${DEMO_VERSION}@\${DEMO_IMAGE_DIGEST} AS upstream
+FROM ${3-}example.org/demo:v\${DEMO_VERSION}@\${DEMO_IMAGE_DIGEST} AS upstream
 EOF
 	printf 'variable "DEMO_VERSION" {\n  default = "%s"\n}\n    DEMO_IMAGE_DIGEST = "%s"\n' "$1" "$2" >docker-bake.hcl
 }
@@ -66,8 +66,10 @@ git add -A
 git commit -qm base
 base="$(git rev-parse HEAD)"
 
-# Renovate's change: the version moves, the digest stays.
-pin 1.1.0 "${OLD}"
+# Renovate's change: the version moves, the digest stays. The stage names its
+# platform here, as xray's does, and none further down, as mihomo's doesn't.
+# shellcheck disable=SC2016 # a literal $BUILDPLATFORM for the Dockerfile
+pin 1.1.0 "${OLD}" '--platform=$BUILDPLATFORM '
 git commit -qam bump
 
 out="$(bash "${SCRIPT}" "${base}")" || fail "a moved version exited non-zero"

@@ -323,9 +323,7 @@ func TestGatewayClientsKeyed(t *testing.T) {
 }
 
 // The agent adds a keyed inbound's devices by their passwords, mends one it
-// holds by id (restarting Xray, as that id may still be logged in to
-// Hysteria2, though the VLESS inbound keeps it), sends nothing while nothing
-// changes, and restarts Xray for a device removed while connected.
+// holds by id, and sends nothing while nothing changes.
 func TestGatewayKeyedRounds(t *testing.T) {
 	f, lists, _ := gwAgent(t)
 	key := strings.Repeat("ef", 32)
@@ -336,7 +334,6 @@ func TestGatewayKeyedRounds(t *testing.T) {
 	}
 	gatewayInstall()
 	f.users["devices-hy2"] = map[string]string{"phone@a": devA}
-	f.online["phone@a"] = true
 	lists[10901] = struct {
 		code int
 		body string
@@ -345,13 +342,8 @@ func TestGatewayKeyedRounds(t *testing.T) {
 		code int
 		body string
 	}{200, list(devB + " tablet")}
-	logs := stderr(t, func() {
-		if !gatewayRound("", "", nil) {
-			t.Error("no restart for phone@a's id, still logged in to Hysteria2, taken from the keyed inbound")
-		}
-	})
-	if !strings.Contains(logs, "phone@a removed while connected") {
-		t.Errorf("logs %q", logs)
+	if gatewayRound("", "", nil) {
+		t.Error("a restart to take phone@a's id from the keyed inbound")
 	}
 	hy, vl := f.users["devices-hy2"], f.users["devices"]
 	if len(hy) != 4 || hy["phone@a"] != hysteriaAuth(key, devA) || hy["tablet@b"] != hysteriaAuth(key, devB) || hy["#check@a"] != hysteriaAuth(key, gwStates["a"].check) {
@@ -370,11 +362,9 @@ func TestGatewayKeyedRounds(t *testing.T) {
 		code int
 		body string
 	}{200, list()}
-	stderr(t, func() {
-		if !gatewayRound("", "", nil) {
-			t.Error("no restart for a removed device still connected")
-		}
-	})
+	if gatewayRound("", "", nil) {
+		t.Error("a restart for a removed device")
+	}
 	if _, ok := f.users["devices-hy2"]["phone@a"]; ok {
 		t.Errorf("devices-hy2 still holds phone@a: %v", f.users["devices-hy2"])
 	}

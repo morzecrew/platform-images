@@ -251,11 +251,8 @@ var gw struct {
 }
 
 // gatewayInstall makes the last resolve's setup the one Xray runs on, as it
-// starts on that config. The devices removed and pending are not in it.
-func gatewayInstall() {
-	gw.gwSetup = gw.next
-	clear(gwPending)
-}
+// starts on that config.
+func gatewayInstall() { gw.gwSetup = gw.next }
 
 // A device as the gateway holds it: its id, and its name tagged @<group>.
 type gwUser struct{ id, email string }
@@ -594,9 +591,8 @@ func wholeConfig(configs []*envconf.Config, kind, why string, keys ...string) (s
 // merges file by file: one $gateway, a file's whole top level; no outbounds,
 // routing or observatory in another file, where Xray would put its outbounds
 // first, the default, or its routing in place of the gateway's; an API on
-// loopback with the services the agent calls; online counts per user, by
-// which it tells a revoked device still connected; and each $gatewayClients
-// in a device inbound's clients or users. It records the inbounds and the API
+// loopback with the services the agent calls; and each $gatewayClients in a
+// device inbound's clients or users. It records the inbounds and the API
 // for the agent, in the setup to install.
 func gatewayCheck(configs []*envconf.Config) error {
 	gw.next.inbounds, gw.next.api = nil, ""
@@ -624,18 +620,15 @@ func gatewayCheck(configs []*envconf.Config) error {
 		gw.next.groups = nil
 		return nil
 	}
-	// Xray takes a later file's api, stats and policy in place of an earlier
-	// one's, as it does its routing.
-	last := map[string]any{}
+	// Xray takes a later file's api in place of an earlier one's, as it does
+	// its routing.
+	var api map[string]any
 	for _, c := range configs {
 		doc, _ := c.Doc.(map[string]any)
-		for _, k := range []string{"api", "stats", "policy"} {
-			if v, ok := doc[k]; ok {
-				last[k] = v
-			}
+		if v, ok := doc["api"]; ok {
+			api, _ = v.(map[string]any)
 		}
 	}
-	api, _ := last["api"].(map[string]any)
 	listen, _ := api["listen"].(string)
 	host, port, err := net.SplitHostPort(listen)
 	if n, perr := strconv.ParseUint(port, 10, 16); perr != nil || n == 0 {
@@ -643,14 +636,8 @@ func gatewayCheck(configs []*envconf.Config) error {
 	}
 	services, _ := api["services"].([]any)
 	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() ||
-		!slices.Contains(services, any("HandlerService")) || !slices.Contains(services, any("RoutingService")) || !slices.Contains(services, any("StatsService")) {
-		return errors.New(`$gateway's agent adds and removes devices through Xray's API: the config needs "api": {"listen": "127.0.0.1:<port>", "services": ["HandlerService", "RoutingService", "StatsService"]}`)
-	}
-	policy, _ := last["policy"].(map[string]any)
-	levels, _ := policy["levels"].(map[string]any)
-	level0, _ := levels["0"].(map[string]any)
-	if _, ok := last["stats"].(map[string]any); !ok || level0["statsUserOnline"] != true {
-		return errors.New(`$gateway's agent tells a removed device still connected by its online count: the config needs "stats": {} and "policy": {"levels": {"0": {"statsUserOnline": true}}}`)
+		!slices.Contains(services, any("HandlerService")) || !slices.Contains(services, any("RoutingService")) {
+		return errors.New(`$gateway's agent adds and removes devices through Xray's API: the config needs "api": {"listen": "127.0.0.1:<port>", "services": ["HandlerService", "RoutingService"]}`)
 	}
 	gw.next.api = listen
 	for _, f := range fill {

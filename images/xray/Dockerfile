@@ -9,13 +9,13 @@ ARG XRAY_VERSION=26.12.22
 # with the version: the build refuses a tag that has moved. By hand:
 # `git ls-remote https://github.com/XTLS/Xray-core.git 'refs/tags/v<version>*'`,
 # the ^{} line's commit for an annotated tag, else the tag's own line.
-ARG XRAY_COMMIT=676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+ARG XRAY_COMMIT=cb0b20ee851d7fd68a903756b0c6ae3cd6486349
 # The image index digest of ghcr.io/xtls/xray-core:${XRAY_VERSION}. Upstream
 # rebuilds a tag when a prerelease is promoted and on a manual dispatch, and
 # each build fetches its geodata from `latest`; the digest is what makes a
 # rebuild here ship the same geoip.dat and geosite.dat. Moved with the version
 # by .github/workflows/follow-digest.yaml -- see docker-bake.hcl.
-ARG XRAY_IMAGE_DIGEST=sha256:9812e382e229e9ed63fd179bf1a4e3fe244c12ff3ae4fd8128745d79c87575ab
+ARG XRAY_IMAGE_DIGEST=sha256:79bff179bca033e4ffd65b44ff194561330e1514ebf55a9da44aadd6a195afb7
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.5
 # Wintun's prebuilt DLL for the windows payload, pinned by the sha256 of the

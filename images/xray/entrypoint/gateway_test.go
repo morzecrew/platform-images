@@ -20,8 +20,7 @@ func server1(name, hosts, id string, more ...string) string {
 
 // The device inbounds and the API a relay's template declares beside
 // $gateway.
-const gwDevices = `{"api": {"tag": "api", "listen": "127.0.0.1:10085", "services": ["HandlerService", "RoutingService", "StatsService"]},
- "stats": {}, "policy": {"levels": {"0": {"statsUserOnline": true, "statsUserUplink": true}}},
+const gwDevices = `{"api": {"tag": "api", "listen": "127.0.0.1:10085", "services": ["HandlerService", "RoutingService"]},
  "inbounds": [
   {"tag": "devices", "listen": "0.0.0.0", "port": 8443, "protocol": "vless", "settings": {"clients": {"$gatewayClients": "vless"}, "flow": "xtls-rprx-vision", "decryption": "none"}},
   {"tag": "devices-hy2", "listen": "0.0.0.0", "port": 8448, "protocol": "hysteria", "settings": {"version": 2, "users": {"$gatewayClients": "hysteria"}}}]}`
@@ -497,15 +496,13 @@ func TestGatewayRefusals(t *testing.T) {
 		{"$gateway inside a config", map[string]string{"gateway.json": `{"x": {"$gateway": {"servers": "` + servers + `"}}}`, "xray.json": gwDevices}, "x: $gateway stands for a whole config"},
 		{"two of them", map[string]string{"a.json": gateway, "b.json": gateway, "xray.json": gwDevices}, "b.json: a second $gateway"},
 		{"routing in another file", map[string]string{"gateway.json": gateway, "xray.json": gwDevices, "zz.json": `{"routing": {"rules": []}}`}, "zz.json holds routing, which only $gateway may"},
-		{"an outbound in another file", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `"stats"`, `"outbounds": [{"protocol": "freedom"}], "stats"`, 1)}, "xray.json holds outbounds, which only $gateway may"},
+		{"an outbound in another file", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `"inbounds"`, `"outbounds": [{"protocol": "freedom"}], "inbounds"`, 1)}, "xray.json holds outbounds, which only $gateway may"},
 		{"no API", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `"api"`, `"x"`, 1)}, `the config needs "api": {"listen": "127.0.0.1:<port>"`},
 		{"an API on every address", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, "127.0.0.1:10085", "0.0.0.0:10085", 1)}, `the config needs "api"`},
 		{"an API on no port", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, "127.0.0.1:10085", "127.0.0.1:api", 1)}, `the config needs "api"`},
 		{"an API on port 0", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, "127.0.0.1:10085", "127.0.0.1:0", 1)}, `the config needs "api"`},
 		{"an API without the handler", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `"HandlerService", `, "", 1)}, `the config needs "api"`},
 		{"a later file's API, which Xray takes", map[string]string{"gateway.json": gateway, "xray.json": gwDevices, "zz.json": `{"api": {"tag": "api", "listen": "127.0.0.1:1", "services": ["StatsService"]}}`}, `the config needs "api"`},
-		{"no online counts", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `"statsUserOnline": true`, `"statsUserOnline": false`, 1)}, `"policy": {"levels": {"0": {"statsUserOnline": true}}}`},
-		{"no stats", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `"stats": {}, `, "", 1)}, `"stats": {}`},
 		{"$gatewayClients with no $gateway", map[string]string{"xray.json": gwDevices}, "inbounds[0].settings.clients: $gatewayClients fills an inbound from a $gateway"},
 		{"a word it doesn't know", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `{"$gatewayClients": "vless"}`, `{"$gatewayClients": "trojan"}`, 1)}, `"$gatewayClients" is "vless", for a VLESS inbound's clients`},
 		{"a path for $gatewayClients", map[string]string{"gateway.json": gateway, "xray.json": strings.Replace(gwDevices, `{"$gatewayClients": "vless"}`, `{"$gatewayClients": "/run/secrets/vless_clients"}`, 1)}, `"$gatewayClients" is "vless"`},

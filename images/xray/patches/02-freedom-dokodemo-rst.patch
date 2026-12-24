@@ -1,20 +1,21 @@
 diff --git a/proxy/freedom/freedom.go b/proxy/freedom/freedom.go
-index 6215647..0ae27c8 100644
+index e163b1d..363f078 100644
 --- a/proxy/freedom/freedom.go
 +++ b/proxy/freedom/freedom.go
-@@ -3,9 +3,11 @@ package freedom
- import (
+@@ -4,10 +4,12 @@ import (
+ 	"bytes"
  	"context"
  	"crypto/rand"
 +	goerrors "errors"
  	"io"
+ 	"net/http"
  	"strings"
  	"sync/atomic"
 +	"syscall"
  	"time"
  
- 	"github.com/pires/go-proxyproto"
-@@ -478,6 +480,16 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 	"github.com/xtls/xray-core/app/policy"
+@@ -504,6 +506,16 @@ func (h *Handler) Process(ctx context.Context, link *buf.Link) error {
  	}
  
  	if err := task.Run(ctx, requestDone, task.OnSuccess(responseDone, task.Close(output))); err != nil {

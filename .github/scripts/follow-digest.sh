@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Moves the digest of each upstream image a Dockerfile pins beside its version,
-# as `FROM <ref>:${<P>_VERSION}@${<P>_IMAGE_DIGEST}`, when the branch has moved
-# that version since <base> and left the digest behind. Renovate reads those
-# versions from GitHub releases, where prereleases are marked -- xray publishes
-# its prereleases as image tags of the same form -- so it cannot move the
-# digest itself. See Spec 0001 row 23.
+# as `FROM [--platform=...] <ref>:${<P>_VERSION}@${<P>_IMAGE_DIGEST}`, when the
+# branch has moved that version since <base> and left the digest behind.
+# Renovate reads those versions from GitHub releases, where prereleases are
+# marked -- xray publishes its prereleases as image tags of the same form -- so
+# it cannot move the digest itself. See Spec 0001 row 23.
 #
 # A version the branch has not moved is left alone, digest and all: upstream
 # rebuilds a tag with fresh geodata, and the pin exists to keep that out. So is
@@ -35,7 +35,7 @@ arg() {
 }
 
 for dockerfile in images/*/Dockerfile; do
-	from="$(sed -n 's/^FROM \([^ @]*\)@\${\([A-Z0-9_]*\)_IMAGE_DIGEST}.*/\1 \2/p' "${dockerfile}")"
+	from="$(sed -n 's/^FROM \(--platform=[^ ]* \)\{0,1\}\([^ @]*\)@\${\([A-Z0-9_]*\)_IMAGE_DIGEST}.*/\2 \3/p' "${dockerfile}")"
 	[ -n "${from}" ] || continue
 	ref=${from% *}
 	prefix=${from#* }
