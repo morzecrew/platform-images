@@ -1762,7 +1762,9 @@ is stopped, and a program with a driver of its own that writes frames to the
 adapter.
 
 **The way out with no `killswitch.exe`.** The filters outlive the payload.
-In PowerShell as an administrator, with no network:
+In PowerShell as an administrator, with no network, the lines below take them
+out. Should nothing get out still, restart Windows: `killswitch.exe` may have
+died in the few ms its two routes to nowhere stand, and they go with a restart.
 
 ```powershell
 Add-Type -Namespace Wfp -Name Api -MemberDefinition @'

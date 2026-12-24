@@ -363,6 +363,10 @@ try {
         Send-FromGuests
         docker exec killswitch-smoke-late curl.exe -s -o NUL --max-time 2 "http://${gateway}:83/"
     }
+    docker exec killswitch-smoke-late cmd /c exit
+    if ($LASTEXITCODE -ne 0) { Fail 'the container on a new network runs nothing' }
+    wsl.exe -d killswitch-smoke -e true
+    if ($LASTEXITCODE -ne 0) { Fail 'WSL2 started anew runs nothing' }
 
     # A start that cannot name Xray fails, answers no health check, and
     # leaves the filters as they were.

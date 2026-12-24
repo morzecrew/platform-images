@@ -64,7 +64,10 @@ func (g *guests) follow(now network, xray string, again chan<- struct{}) error {
 	}
 	if g.xray == nil {
 		if g.xray = tunOwner(xray); g.xray == nil {
-			return nil // held, as nothing would tell of its end
+			// Held, as nothing would tell of its end. Windows may refuse to list
+			// what it has loaded while that changes.
+			time.AfterFunc(time.Second, func() { notify(again) })
+			return nil
 		}
 		g.xray.leaving = g.xray.born < g.held
 		go g.watch(g.xray, again)
