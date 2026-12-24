@@ -12,7 +12,10 @@ package main
 // its time zone and locale.
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,12 +51,36 @@ func childAttr() *syscall.SysProcAttr {
 }
 
 // interrupt sends Ctrl+Break to Xray's process group, which Go delivers to
-// Xray as os.Interrupt.
+// Xray as os.Interrupt. Xray takes its TUN's routes away long before it ends,
+// so killswitch.exe first takes back what it lets this PC's guests send only
+// while the TUN has them (README.md, "The kill switch").
 func interrupt(p *os.Process) error {
+	holdGuests()
 	if r, _, err := generateConsoleCtrlEvent.Call(syscall.CTRL_BREAK_EVENT, uintptr(p.Pid)); r == 0 {
 		return err
 	}
 	return nil
+}
+
+// holdGuests asks the kill switch listening at XRAY_KILLSWITCH to hold guests,
+// and waits until it has. One that is not there holds them already.
+func holdGuests() {
+	at := os.Getenv("XRAY_KILLSWITCH")
+	if at == "" {
+		return
+	}
+	// A transport of its own: no proxy, whatever the environment names.
+	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{}}
+	resp, err := client.Post("http://"+at+"/hold", "", nil)
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			err = errors.New(resp.Status)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "killswitch: not asked to hold guests before Xray stops: %v\n", err)
+	}
 }
 
 // place copies src to dst, which must not exist.

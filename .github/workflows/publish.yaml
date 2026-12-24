@@ -505,7 +505,7 @@ jobs:
     needs: [plan, build]
     if: contains(fromJSON(needs.plan.outputs.targets), 'xray')
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     name: xray (windows/amd64)
 
     steps:
@@ -527,6 +527,12 @@ jobs:
           New-Item -ItemType Directory "$env:RUNNER_TEMP\xray" | Out-Null
           tar -C "$env:RUNNER_TEMP\xray" -xf "$env:RUNNER_TEMP\windows\xray-windows.tar"
           ./images/xray/smoke-windows.ps1 "$env:RUNNER_TEMP\xray"
+
+      - name: Smoke test the kill switch
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          ./images/xray/smoke-killswitch.ps1 "$env:RUNNER_TEMP\xray"
           New-Item -ItemType Directory "$env:RUNNER_TEMP\digests\windows-amd64" | Out-Null
           Copy-Item "$env:RUNNER_TEMP\windows\digest\xray" "$env:RUNNER_TEMP\digests\windows-amd64\xray"
 

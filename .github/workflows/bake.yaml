@@ -289,7 +289,7 @@ jobs:
           assert json.load(open('/tmp/xray-windows/sbom.spdx.json'))['predicate']['spdxVersion'].startswith('SPDX-'), 'no SPDX SBOM'
           EOF
           tar -C /tmp/xray-windows -cf /tmp/xray-windows.tar \
-            xray.exe xray-entrypoint.exe wintun.dll wintun-LICENSE.txt geoip.dat geosite.dat
+            xray.exe xray-entrypoint.exe killswitch.exe wintun.dll wintun-LICENSE.txt geoip.dat geosite.dat
 
       - name: Hand xray's windows manifest to Windows
         if: matrix.target == 'xray' && matrix.runner == 'ubuntu-24.04'
@@ -393,7 +393,7 @@ jobs:
     needs: [plan, bake]
     if: contains(fromJSON(needs.plan.outputs.targets), 'xray')
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     name: xray (windows/amd64)
 
     steps:
@@ -417,6 +417,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -v -run 'Windows|ProxyConfig' ./... github.com/morzecrew/platform-images/shared/go/...
 
+      - name: Vet the kill switch on Windows
+        working-directory: images/xray/killswitch
+        run: go vet ./...
+
       - name: Collect the windows manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -430,6 +434,13 @@ jobs:
           New-Item -ItemType Directory "$env:RUNNER_TEMP\xray" | Out-Null
           tar -C "$env:RUNNER_TEMP\xray" -xf "$env:RUNNER_TEMP\xray-windows.tar"
           ./images/xray/smoke-windows.ps1 "$env:RUNNER_TEMP\xray"
+
+      # It cuts the runner off for minutes at a time: the runner's own
+      # connection comes back with each part's end.
+      - name: Smoke test the kill switch
+        timeout-minutes: 15
+        shell: pwsh
+        run: ./images/xray/smoke-killswitch.ps1 "$env:RUNNER_TEMP\xray"
 
   # The check the main ruleset requires, by the name it requires. A matrix leg
   # reports as "<target> (<runner>)", which no ruleset entry names, so this one

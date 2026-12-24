@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -98,6 +100,29 @@ func TestWindowsStop(t *testing.T) {
 	stop(cmd, done)
 	if !cmd.ProcessState.Exited() || time.Since(start) < subStop {
 		t.Fatalf("stubborn: %v after %v", cmd.ProcessState, time.Since(start))
+	}
+}
+
+// The kill switch holds guests before Xray gets its Ctrl+Break, which takes the
+// TUN's routes away.
+func TestWindowsHoldBeforeStop(t *testing.T) {
+	_, _, _ = syscall.NewLazyDLL("kernel32.dll").NewProc("AllocConsole").Call()
+	cmd, done := child(t, "graceful")
+	var asked string
+	kill := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.Method + " " + r.URL.Path
+		select {
+		case <-done:
+			t.Error("Xray was stopped before the kill switch answered")
+		case <-time.After(300 * time.Millisecond):
+		}
+	}))
+	defer kill.Close()
+	t.Setenv("XRAY_KILLSWITCH", kill.Listener.Addr().String())
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	stop(cmd, done)
+	if asked != "POST /hold" || cmd.ProcessState.ExitCode() != 3 {
+		t.Fatalf("asked %q, and Xray ended with %v", asked, cmd.ProcessState)
 	}
 }
 
