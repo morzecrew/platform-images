@@ -59,7 +59,10 @@ func (k *killswitch) apply(now network, again bool) error {
 	})
 }
 
-func off() error { return transact(remove) }
+func off() error {
+	nowhere(deleteRoute)
+	return transact(remove)
+}
 
 type killswitch struct {
 	on      bool
@@ -67,6 +70,8 @@ type killswitch struct {
 	xray    *blob
 	apps    []*blob
 	tailnet bool
+	path    string // Xray's
+	guests  guests
 }
 
 // read takes what BYPASS names, and the Xray beside this program.
@@ -97,14 +102,26 @@ func (k *killswitch) read() error {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err == nil {
-		k.xray, err = appID(filepath.Join(filepath.Dir(exe), "xray.exe"))
+		k.path = filepath.Join(filepath.Dir(exe), "xray.exe")
+		k.xray, err = appID(k.path)
 	}
 	return err
 }
 
 // ServeHTTP answers a health check: 200 when what BYPASS says is right and
-// the filters are in, or are to be out, else 503 and why.
-func (k *killswitch) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+// the filters are in, or are to be out, else 503 and why. And it takes the
+// entrypoint's POST /hold, sent before it stops Xray, answered once guests are
+// held; a browser's, which names its Origin, is refused.
+func (k *killswitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/hold" {
+		if r.Method != http.MethodPost || r.Header.Get("Origin") != "" {
+			http.Error(w, "hold takes a POST of the entrypoint's", http.StatusForbidden)
+			return
+		}
+		k.guests.hold()
+		fmt.Fprintln(w, "ok")
+		return
+	}
 	err := k.wrong
 	if err == nil && k.on {
 		if err = there(); errors.Is(err, errProviderNotFound) {
@@ -120,7 +137,7 @@ func (k *killswitch) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 
 // run puts the filters in, or with KILLSWITCH=off takes them out, answers on
 // KILLSWITCH_LISTEN from then on, and holds until it is stopped, which leaves
-// them in, keeping the TUN's as its adapter comes and goes.
+// them in, keeping the TUN's and guests' as Xray comes and goes.
 func run() error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt)
@@ -133,13 +150,26 @@ func run() error {
 	changed := make(chan struct{}, 1)
 	var now network
 	if k.on {
+		// It sleeps but for moments that must not wait for other programs.
+		_ = windows.SetPriorityClass(windows.CurrentProcess(), windows.HIGH_PRIORITY_CLASS)
+		// Taking guests' permit out never waits for the standing filters.
+		routes := make(chan struct{}, 1)
+		go func() {
+			for range routes {
+				k.guests.rerouted()
+			}
+		}()
 		// Watched before it is read, so that no change is missed.
-		err = watch(changed)
+		err = watch(routes, changed)
 		if err == nil {
 			now, err = current()
 		}
 		if err == nil {
 			err = k.apply(now, false)
+			nowhere(deleteRoute)
+		}
+		if err == nil {
+			err = k.guests.follow(now, k.path, changed)
 		}
 		if err != nil {
 			return fmt.Errorf("the filters are not in: %w", err)
@@ -175,17 +205,19 @@ func run() error {
 		if now, err = current(); err != nil {
 			return err
 		}
-		if now.equal(was) {
-			continue
+		if !now.equal(was) {
+			switch err := k.apply(now, true); {
+			case errors.Is(err, errOff):
+			case err != nil:
+				return err
+			case was.tun != 0 && now.tun == 0:
+				log.Print("the TUN is gone")
+			case was.tun == 0 && now.tun != 0:
+				log.Print("the TUN is there")
+			}
 		}
-		switch err := k.apply(now, true); {
-		case errors.Is(err, errOff):
-		case err != nil:
+		if err := k.guests.follow(now, k.path, changed); err != nil {
 			return err
-		case was.tun != 0 && now.tun == 0:
-			log.Print("the TUN is gone")
-		case was.tun == 0 && now.tun != 0:
-			log.Print("the TUN is there")
 		}
 	}
 }

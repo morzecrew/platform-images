@@ -184,7 +184,7 @@ func rules(pin *runtime.Pinner, xray *blob, apps []*blob, tailnet bool, now netw
 	// What Windows' two NATs forward, WinNAT and Internet Connection Sharing
 	// (ICS), meets no IP layer at all, so guests are held where their frames
 	// come in, which tells IP by a frame's type and knows no address: they
-	// reach nothing over IP, this PC included.
+	// reach nothing over IP, this PC included, but by guestsPermit.
 	frame := func(name string, weight uint8, action uint32, when ...condition) {
 		all = append(all, rule{name, layerFrameIn, weight, action,
 			append(when, number(fieldEtherType, typeUint16, 0x0800), number(fieldEtherType, typeUint16, 0x86dd))})
@@ -194,7 +194,9 @@ func rules(pin *runtime.Pinner, xray *blob, apps []*blob, tailnet bool, now netw
 	// of its own range: by the range, so that one made while nothing of ours
 	// runs is held too. An external switch's, which this PC goes out by, has
 	// the network card's. On a virtual machine the card is in the range.
-	low, high := &[6]byte{0x00, 0x15, 0x5d}, &[6]byte{0x00, 0x15, 0x5d, 0xff, 0xff, 0xff}
+	low, high := new([6]byte), &[6]byte{3: 0xff, 0xff, 0xff}
+	copy(low[:], virtualSwitch[:])
+	copy(high[:], virtualSwitch[:])
 	pin.Pin(low)
 	pin.Pin(high)
 	made := &valueRange{value{typeMAC, uintptr(unsafe.Pointer(low))}, value{typeMAC, uintptr(unsafe.Pointer(high))}}
@@ -213,4 +215,17 @@ func rules(pin *runtime.Pinner, xray *blob, apps []*blob, tailnet bool, now netw
 		frame("a hotspot's guests", weightBlock, actionBlock, each(now.shared)...)
 	}
 	return all
+}
+
+// guestsPermit lets in the IPv4 of guests on the adapters with these MACs,
+// above the holds on their frames: the TUN takes no IPv6. It is never one of
+// rules (guests_windows.go).
+func guestsPermit(pin *runtime.Pinner, gateways [][6]byte) rule {
+	when := []condition{{fieldEtherType, matchEqual, value{typeUint16, 0x0800}}}
+	for _, mac := range gateways {
+		p := &mac
+		pin.Pin(p)
+		when = append(when, condition{fieldInterfaceMAC, matchEqual, value{typeMAC, uintptr(unsafe.Pointer(p))}})
+	}
+	return rule{"guests, while the TUN is up", layerFrameIn, weightPermit, actionPermit, when}
 }

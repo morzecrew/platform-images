@@ -50,8 +50,10 @@ function Get-Filters {
     netsh wfp show state file="$work\state.xml" | Out-Null
     netsh wfp show boottimepolicy file="$work\boot.xml" | Out-Null
     $state = Get-Content "$work\state.xml" -Raw
-    $flags = [regex]::Matches($state, '(?s)<filterKey>\{b4f12f2c-.*?<flags numItems="\d+">(.*?)</flags>') | ForEach-Object { $_.Groups[1].Value }
+    $flags = [regex]::Matches($state, '(?s)<filterKey>\{b4f12f2c-.*?<flags(?: numItems="\d+">(.*?)</flags>|/>)') | ForEach-Object { $_.Groups[1].Value }
     [pscustomobject]@{
+        Passing = @($flags -notmatch 'PERSISTENT|BOOTTIME').Count
+        Named = @([regex]::Matches($state, '(?s)<filterKey>\{b4f12f2c-01ff.*?</filterCondition>') | Where-Object Value -match 'FWPM_CONDITION_INTERFACE_MAC_ADDRESS').Count
         Persistent = @($flags -match 'PERSISTENT').Count
         Boottime = @($flags -match 'BOOTTIME').Count
         AtBoot = [regex]::Matches((Get-Content "$work\boot.xml" -Raw), '<valueName>\{b4f12f2c-').Count
@@ -63,11 +65,13 @@ function Get-Filters {
 # copy of a filter deleted and added under one key in one transaction, and
 # what is left then lets everything out from the network's start until the
 # filter engine's. None is a hard permit, which would let in what Windows
-# Firewall blocks: a runner has no LAN device to show it with.
-function Assert-Filters([string]$When) {
+# Firewall blocks: a runner has no LAN device to show it with. And with the TUN
+# up, one that is neither: guests' permit, for the adapters it names. WSL2's
+# mirrored mode, whose adapter it must not, is no mode to test on a runner.
+function Assert-Filters([string]$When, [int]$Passing = 0) {
     $f = Get-Filters
-    if (-not $f.Persistent -or $f.Persistent -ne $f.Boottime -or $f.Boottime -ne $f.AtBoot -or $f.Hard) { Fail "${When}, the filters are $f" }
-    Pass "$When, $($f.Persistent) rules are in, each as a persistent and a boot-time filter, the next boot's too"
+    if (-not $f.Persistent -or $f.Persistent -ne $f.Boottime -or $f.Boottime -ne $f.AtBoot -or $f.Hard -or $f.Passing -ne $Passing -or $f.Named -ne $Passing) { Fail "${When}, the filters are $f" }
+    Pass "$When, $($f.Persistent) rules are in, each as a persistent and a boot-time filter, the next boot's too$(if ($Passing) { ', and one lets guests in' })"
 }
 
 # A payload's Xray, with a SOCKS inbound, and with -Tun the TUN: what enters
@@ -152,12 +156,35 @@ function Send-Probes {
     foreach ($r in $resolver, $gateway) { Send $r 53; $null = Connect $r 53 }
 }
 $kinds = "$sink", "$sink.80", "$sink.443", "$sink.53", "$sink.444", "$sink.445", "$sink6.80", "$sink6.9", "$resolver.53", "$gateway.53"
-# -Xray: it runs, and may ask the resolver Windows has.
+# -Xray: it runs, and may ask the resolver Windows has, and a container reach
+# the LAN, as any program here may.
 function Assert-Held([string]$When, [scriptblock]$While = { Send-Probes }, [switch]$Xray) {
     $left = @(Get-Left -Also $gateway $While | Where-Object {
-            (($_ -split ' ')[0] -in $kinds + "$gateway.83" -or $_ -like "$sink*") -and -not ($Xray -and $_ -eq "$resolver.53 question") })
+            (($_ -split ' ')[0] -in $kinds + "$gateway.83" -or $_ -like "$sink*") -and -not ($Xray -and ($_ -eq "$resolver.53 question" -or $_ -like "$gateway.83 *")) })
     if ($left) { Fail "$When, this left by ${uplink}: $($left -join '; ')" }
     Pass "$When, nothing leaves by the uplink"
+}
+# How long WSL2's datagrams to port 447 of the sink left by the uplink while
+# the block ran: the longest burst, in ms, and how many bursts there were. It
+# sends one every ms or so, all along.
+function Get-Window([scriptblock]$While) {
+    $sender = Start-Process -PassThru -WindowStyle Hidden wsl.exe '-d', 'killswitch-smoke', '-e', 'sh', '-c', "`"while :; do echo x; usleep 200; done | timeout 240 nc -u $sink 447`""
+    Start-Sleep 3
+    $null = Get-Left $While
+    $sender | Stop-Process -Force
+    wsl.exe -d killswitch-smoke killall nc 2>&1 | Out-Null
+    $at = $first = $last = $null
+    $spans = @()
+    foreach ($line in [IO.File]::ReadLines("$work\left.txt")) {
+        if ($line -match '\b\d\d:\d\d:\d\d\.\d{7}') { $at = [TimeSpan]$Matches[0] }
+        if ($line -notmatch "$([regex]::Escape($own))\.\d+ > $([regex]::Escape($sink))\.447:") { continue }
+        if ($last -and ($at - $last).TotalMilliseconds -gt 500) { $spans += ($last - $first).TotalMilliseconds; $first = $null }
+        if (-not $first) { $first = $at }
+        $last = $at
+    }
+    if ($last) { $spans += ($last - $first).TotalMilliseconds }
+    if (-not (Select-String -Quiet -Path "$work\left.txt" -Pattern "198\.19\.0\.1\.\d+ > $([regex]::Escape($sink))\.447")) { Fail 'WSL2 sent nothing into the TUN' }
+    [pscustomobject]@{ Bursts = $spans.Count; Longest = [double]($spans | Measure-Object -Maximum).Maximum }
 }
 # From here to its end, a datagram to the sink every few ms, from a plain
 # socket and from one kept to the uplink.
@@ -196,6 +223,15 @@ try {
         wsl.exe -d killswitch-smoke nc -w 1 $sink 82
         wsl.exe -d killswitch-smoke ping -c 1 -W 1 $sink
     }
+    # Whether WSL2 gets through to the internet, and finds this PC by IPv6.
+    function Test-Guest { wsl.exe -d killswitch-smoke nc -w 2 1.1.1.1 80 -e true; $LASTEXITCODE -eq 0 }
+    $host6 = ((Get-NetIPAddress -InterfaceAlias 'vEthernet (WSL*' -AddressFamily IPv6).IPAddress -split '%')[0]
+    function Test-GuestIPv6 {
+        # -e: as given, not through WSL's own reading of a command line.
+        $said = wsl.exe -d killswitch-smoke -e sh -c "ip -6 neigh del $host6 dev eth0; ping6 -c 1 -W 1 $host6%eth0; ip -6 neigh show $host6" 2>&1
+        [bool]($said -match 'REACHABLE')
+    }
+    if (-not (Test-Guest) -or -not (Test-GuestIPv6)) { Fail 'without the kill switch, WSL2 does not get out, or finds no IPv6' }
     # A real IPv6 way out, which a hosted runner has not.
     New-NetIPAddress -InterfaceAlias $uplink -IPAddress 2001:db8::10 -PrefixLength 64 | Out-Null
     New-NetNeighbor -InterfaceAlias $uplink -IPAddress $sink6 -LinkLayerAddress 02-00-00-00-00-01 -State Permanent | Out-Null
@@ -266,10 +302,36 @@ try {
     $ks = Start-KillSwitch a
     Wait-Status 'ok* 200'
     Start-Xray a -Tun
-    Assert-Filters 'with the TUN up'
+    Assert-Filters 'with the TUN up' 1
     Assert-Held 'with the TUN up' -Xray
     Assert-Held -Xray 'with the TUN up, from a container and WSL2' { Send-FromGuests }
     Pass "a program's plain request goes through the TUN"
+
+    # Guests: through the TUN by IPv4 while Xray runs, held at once when the
+    # kill switch or Xray goes, whichever is first, and before Xray is stopped.
+    if (-not (Test-Guest)) { Fail 'with the TUN up, WSL2 does not get out' }
+    if (Test-GuestIPv6) { Fail 'with the TUN up, WSL2''s IPv6 comes in' }
+    if ((& curl.exe -s -o NUL -w '%{http_code}' -X POST -H 'Origin: http://example.com' "http://$status/hold") -ne '403' -or -not (Test-Guest)) { Fail 'a web page can have guests held' }
+    & curl.exe -s -o NUL -X POST "http://$status/hold"
+    if (Test-Guest) { Fail 'after /hold, WSL2 still gets out' }
+    Assert-Filters 'after /hold'
+    Stop-Xray
+    Start-Xray a -Tun
+    Wait-For 10 'with another Xray, WSL2 gets out again' { Test-Guest }
+    Stop-KillSwitch
+    if (Test-Guest) { Fail 'with killswitch.exe gone and the TUN up, WSL2 still gets out' }
+    Assert-Filters 'with killswitch.exe gone and the TUN up'
+    Stop-Xray
+    Assert-Held 'with killswitch.exe gone and then Xray, from a container and WSL2' { Send-FromGuests }
+    $ks = Start-KillSwitch a
+    Wait-Status 'ok* 200'
+    Start-Xray a -Tun
+    Wait-For 10 'WSL2 gets out again' { Test-Guest }
+    Pass 'WSL2 goes through the TUN by IPv4, and only while the kill switch and Xray run'
+    $kills = 10
+    $window = Get-Window { foreach ($i in 1..$kills) { Get-Process xray | Stop-Process -Force; Start-Sleep 1; Start-Xray a -Tun; Start-Sleep 1 } }
+    if ($window.Longest -gt 10) { Fail "WSL2 sent by the uplink for $($window.Longest) ms as Xray was killed" }
+    Pass "of $kills kills of Xray, $($window.Bursts) let WSL2 send by the uplink, for $($window.Longest) ms at most"
     $flood = Start-Flood
     Assert-Held -Xray 'while Xray is killed twice and comes back' {
         foreach ($i in 1..2) { Start-Sleep 1; Stop-Xray; Start-Sleep 1; Start-Xray a -Tun }
@@ -309,11 +371,14 @@ try {
     if ($LASTEXITCODE -ne 1 -or (Get-Status) -notlike '*000') { Fail 'with no xray.exe beside it, the kill switch starts' }
     Assert-Held 'after a start that failed'
 
-    # off, while it runs: it puts nothing back when the network changes.
+    # off, while it runs and lets guests in: it puts nothing back when the
+    # network changes.
     $ks = Start-KillSwitch a
     Wait-Status 'ok* 200'
+    Start-Xray a -Tun
     & "$work\a\killswitch.exe" off
     if ($LASTEXITCODE -ne 0) { Fail 'off failed' }
+    Stop-Xray
     Start-Xray a -Tun
     Stop-Xray
     $f = Get-Filters

@@ -37,6 +37,8 @@ const (
 	errAlreadyExists    = windows.Errno(0x80320009) // FWP_E_ALREADY_EXISTS
 	errSublayerNotFound = windows.Errno(0x80320007) // FWP_E_SUBLAYER_NOT_FOUND
 
+	sessionDynamic = 1 // of an engine session: what it adds goes with it
+
 	flagPersistent = 1 // of a filter, a provider and a sublayer
 	flagBoottime   = 2 // of a filter, never with persistent
 
@@ -74,6 +76,16 @@ type (
 		field windows.GUID
 		match uint32
 		value value
+	}
+	session struct {
+		key        windows.GUID
+		display    display
+		flags      uint32
+		txnWait    uint32
+		processID  uint32
+		sid        *windows.SID
+		username   *uint16
+		kernelMode int32
 	}
 	provider struct {
 		key         windows.GUID
@@ -157,11 +169,11 @@ func transact(f func(engine uintptr) error) error {
 	})
 }
 
-// clear deletes our filters, wherever in the range of keys they are, and says
-// whether the first half of it holds them. It asks for each key there may be,
-// as another build may have put in more, or at other layers.
-func clear(engine uintptr) (first bool, err error) {
-	for i := range maxFilters {
+// clear deletes our filters by the first n of their keys, and says whether the
+// first half of all of them holds any. It asks for each key there may be, as
+// another build may have put in more, or at other layers.
+func clear(engine uintptr, n int) (first bool, err error) {
+	for i := range n {
 		key := filterKey(i)
 		err := call(filterDelete, engine, uintptr(unsafe.Pointer(&key)))
 		if err != nil && !errors.Is(err, errFilterNotFound) {
@@ -174,7 +186,7 @@ func clear(engine uintptr) (first bool, err error) {
 
 // remove deletes the filters, the sublayer and the provider.
 func remove(engine uintptr) error {
-	if _, err := clear(engine); err != nil {
+	if _, err := clear(engine, maxFilters); err != nil {
 		return err
 	}
 	key := sublayerKey
@@ -232,39 +244,71 @@ func enter(engine uintptr) (bool, error) {
 //
 // The new ones take the half of the keys the old ones do not hold: a filter
 // added under a key deleted in the same transaction is in the engine, but
-// Windows loses its boot-time copy, so the next boot starts without it.
+// Windows loses its boot-time copy, so the next boot starts without it. The
+// last key is guestsPermit's, which stays as it is.
 func replace(engine uintptr, rules []rule) error {
-	if len(rules)*2 > maxFilters/2 {
+	if len(rules)*2 >= maxFilters/2 {
 		return fmt.Errorf("%d rules are more than there are filter keys", len(rules))
 	}
 	from := 0
-	if first, err := clear(engine); err != nil {
+	if first, err := clear(engine, maxFilters-1); err != nil {
 		return err
 	} else if first {
 		from = maxFilters / 2
 	}
-	ours := providerKey
 	for i, r := range rules {
-		f := filter{
-			display:    display{name: wide("dotdash kill switch: " + r.name)},
-			provider:   &ours,
-			layer:      r.layer,
-			sublayer:   sublayerKey,
-			weight:     value{typeUint8, uintptr(r.weight)},
-			conditions: uint32(len(r.when)),
-			action:     r.action,
-		}
-		if len(r.when) > 0 {
-			f.condition = &r.when[0]
-		}
 		for j, flags := range []uint32{flagPersistent, flagBoottime} {
-			f.key, f.flags = filterKey(from+i*2+j), flags
-			if err := call(filterAdd, engine, uintptr(unsafe.Pointer(&f)), 0, 0); err != nil {
-				return fmt.Errorf("%s: %w", r.name, err)
+			if err := r.add(engine, from+i*2+j, flags); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
+}
+
+// add puts a rule in as one filter, under the key i.
+func (r rule) add(engine uintptr, i int, flags uint32) error {
+	ours := providerKey
+	f := filter{
+		key:        filterKey(i),
+		display:    display{name: wide("dotdash kill switch: " + r.name)},
+		flags:      flags,
+		provider:   &ours,
+		layer:      r.layer,
+		sublayer:   sublayerKey,
+		weight:     value{typeUint8, uintptr(r.weight)},
+		conditions: uint32(len(r.when)),
+		action:     r.action,
+	}
+	if len(r.when) > 0 {
+		f.condition = &r.when[0]
+	}
+	if err := call(filterAdd, engine, uintptr(unsafe.Pointer(&f)), 0, 0); err != nil {
+		return fmt.Errorf("%s: %w", r.name, err)
+	}
+	return nil
+}
+
+// addWhileOpen adds a rule under the last key, in a session of its own whose
+// handle it gives: the filter goes when that is closed, as it is when this
+// process ends. No handle is given once `off` took the sublayer out.
+func (r rule) addWhileOpen() (uintptr, error) {
+	var engine uintptr
+	if err := call(engineOpen, 0, authnWinNT, 0, uintptr(unsafe.Pointer(&session{flags: sessionDynamic})), uintptr(unsafe.Pointer(&engine))); err != nil {
+		return 0, err
+	}
+	// A `run` killed a moment ago may have one Windows is still to take out.
+	key := filterKey(maxFilters - 1)
+	filterDelete.Call(engine, uintptr(unsafe.Pointer(&key)))
+	err := r.add(engine, maxFilters-1, 0)
+	if err != nil {
+		engineClose.Call(engine)
+		engine = 0
+	}
+	if errors.Is(err, errSublayerNotFound) || errors.Is(err, errProviderNotFound) {
+		err = nil
+	}
+	return engine, err
 }
 
 // appID is how the filter engine names a program: by its path on its volume.

@@ -1648,7 +1648,9 @@ provenance and SBOM are attached as for the Linux images.
 - **Xray is a child.** Windows has no exec, so the entrypoint starts Xray
   in a process group of its own and waits on it. Stopped, it sends Xray
   Ctrl+Break, which Xray takes as an interrupt, and kills it 10 seconds
-  later if it is still there; so does a restart on a new subscription.
+  later if it is still there; so does a restart on a new subscription. With
+  `XRAY_KILLSWITCH`, it asks [the kill switch](#the-kill-switch) to hold guests
+  before it does.
   The service's own Ctrl+Break reaches the entrypoint, which then stops Xray
   the same way.
 - **The healthcheck** asks Windows whether `xray.exe` from beside the
@@ -1673,7 +1675,7 @@ takes them out.
 |---|---|
 | `KILLSWITCH` | `off`: `run` takes the filters out, and holds |
 | `BYPASS` | what goes around the TUN, one entry a line, `#` starting a comment: `tailscale`, for Tailscale's own `tailscaled.exe` and whatever goes to the tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), or `app:<full path of an .exe>`. With a wrong entry, a program that is not there among them, nothing does |
-| `KILLSWITCH_LISTEN` | an address, such as `127.0.0.1:7895`, that `run` answers HTTP on once the filters are in: `200` while they are, or are to be out, else `503` and why, a wrong entry in `BYPASS` included |
+| `KILLSWITCH_LISTEN` | an address, such as `127.0.0.1:7895`, that `run` answers HTTP on once the filters are in: `200` while they are, or are to be out, else `503` and why, a wrong entry in `BYPASS` included. `POST /hold` there holds guests until another Xray has the TUN |
 
 **What they let through**, in either direction:
 
@@ -1703,16 +1705,42 @@ They only ever take away: what Windows Firewall blocks stays blocked.
 - When the filters can't be put in, `run` says why, exits with 1 and answers
   nothing on `KILLSWITCH_LISTEN`; the filters there were stay.
 
-**What this PC shares its connection with gets nowhere**, with Xray up too: a
-virtual machine's and a container's traffic, WSL2's, and that of a hotspot's
-devices. Windows' NATs pass none of the layers that know a program, an address
-or a port, so it is held on the adapter it comes in by: one with a MAC address
-of Hyper-V's range, `00-15-5D`, made for a virtual switch, or a hotspot's, with
-the address `192.168.137.1`. Its guests reach
-nothing on this PC over IP either. What Windows routes with no NAT is held
-too. WSL2 is held in its default and its `mirrored` network mode, and works
-through the TUN with this in `%UserProfile%\.wslconfig`, as its connections are
-then a Windows program's:
+**What this PC shares its connection with**, its guests, goes through the TUN
+while Xray runs, by IPv4 alone, and nowhere while it doesn't: WSL2 in its default
+network mode, and a virtual machine on the Default Switch, a NAT or an internal
+switch.
+
+- Windows' NATs pass none of the layers that know a program, an address or a
+  port. So guests' IP frames are dropped where they come in, by standing filters
+  like the rest: on every adapter with a MAC address of Hyper-V's range,
+  `00-15-5D`, and on a hotspot's, with the address `192.168.137.1`.
+- One permit above them lets in guests' IPv4 on the adapters that are their
+  gateway, while the TUN has the default route. It belongs to
+  `killswitch.exe`'s own session, so it goes when `run` ends, however it does,
+  and no boot starts with it.
+- It goes before the TUN does. Killed or crashed, Xray is seen ending by its
+  threads, the last of which closes what it held; from then until the filter
+  engine has taken the permit out, some ms, two routes send what has none of its
+  own nowhere. The entrypoint, before it stops Xray, asks by `POST /hold` on
+  `KILLSWITCH_LISTEN`, which `XRAY_KILLSWITCH` names to it, and waits for the
+  answer.
+- In 230 kills and crashes of Xray on a Windows 11 virtual machine, 100 of them
+  with every processor busy, with WSL2 sending 5000 datagrams a second, none left
+  by the PC's own network: 0 ms, where the smoke test fails above 10.
+- While it is in, no filter tells where a guest's frame goes: Windows' routes do.
+  What guests send to this PC's own networks leaves by them, their DNS to a
+  resolver there included, and so does what they send wherever else a route
+  nearer than the TUN's leads. A program's DNS and traffic of that kind is
+  dropped.
+
+**Held with Xray up too:** WSL2 in its `mirrored` mode, as for half a second
+after each start of a TUN Windows sends what the guest sent into it by the PC's
+own network; what Windows routes with no NAT; and the internet for a Windows
+container in process isolation, whose programs Windows takes for this PC's, but
+not on the TUN's address.
+
+WSL2 with this in `%UserProfile%\.wslconfig` is no guest, as its connections are
+a Windows program's: it goes through the TUN and is held as any program is.
 
 ```ini
 [wsl2]
@@ -1768,6 +1796,7 @@ filters is named `dotdash kill switch: ...`.
 | `XRAY_GATEWAY_INTERVAL` | `1m` | How often a [gateway's agent](#the-agent) fetches its groups' lists. A Go duration, 1s or more. |
 | `XRAY_GATEWAY_STATUS` | `/run/gateway/status.json` | Where the agent writes its status, in a directory 65532 can write: the image's, or a tmpfs on it. |
 | `XRAY_METRICS_URL` | unset | Xray's [metrics](#links) listener, such as `http://127.0.0.1:7893`, that `links` reads, and with a subscription the [early fetch](#a-subscriptions-outbounds). Unset means no early fetch. |
+| `XRAY_KILLSWITCH` | unset | On Windows, the address [the kill switch](#the-kill-switch) listens on (`KILLSWITCH_LISTEN`), asked to hold this PC's guests before Xray is stopped. Unset means it is not asked. |
 | `XRAY_EXIT_PROXY` | unset | The inbound [`location`](#location)'s lookups go through, such as `socks5h://127.0.0.1:7891`. Required by `location`. |
 | `XRAY_EXIT_URL` | `https://api.ipify.org` | What `location` asks for the IPv4 exit's address, or `none`. |
 | `XRAY_EXIT_URL6` | `https://api6.ipify.org` | What `location` asks for the IPv6 exit's address, or `none`. |
