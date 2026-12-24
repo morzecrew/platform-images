@@ -28,7 +28,7 @@ type network struct {
 	addresses []netip.Prefix // the TUN's, each whole
 	shared    []uint64       // the LUIDs of the adapters ICS shares its connection on
 	virtual   []uint64       // the LUIDs of its own network cards, on a virtual machine
-	gateways  [][6]byte      // the MACs of the adapters its NATs' guests come in by
+	gateways  [][6]byte      // the MACs of its adapters that are a virtual switch's guests' gateway
 }
 
 // equal says whether the standing filters name the same in both.
@@ -37,7 +37,9 @@ func (a network) equal(b network) bool {
 }
 
 // icsHost is this PC's own address on a mobile hotspot, or on another
-// network it shares its connection with.
+// network it shares its connection with. Its guests are never let in: while
+// Windows shares the PC's own connection it sends Xray's into the TUN, and
+// nothing gets out at all.
 var icsHost = netip.MustParsePrefix("192.168.137.1/32")
 
 // virtualSwitch begins the MAC address Hyper-V gives this PC's adapter on a
@@ -85,7 +87,6 @@ func current() (network, error) {
 			now.tun, now.index, now.addresses = a.Luid, a.IfIndex, own
 		case slices.Contains(own, icsHost):
 			now.shared = append(now.shared, a.Luid)
-			now.gateways = append(now.gateways, [6]byte(a.PhysicalAddress[:]))
 		case strings.HasPrefix(windows.UTF16PtrToString(a.Description), "Microsoft Hyper-V Network Adapter"):
 			now.virtual = append(now.virtual, a.Luid)
 		case [3]byte(a.PhysicalAddress[:]) == virtualSwitch && slices.ContainsFunc(own, func(p netip.Prefix) bool { return p.Addr().Is4() && !p.Addr().IsLinkLocalUnicast() }):

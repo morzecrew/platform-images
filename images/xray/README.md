@@ -1714,8 +1714,8 @@ switch.
   port. So guests' IP frames are dropped where they come in, by standing filters
   like the rest: on every adapter with a MAC address of Hyper-V's range,
   `00-15-5D`, and on a hotspot's, with the address `192.168.137.1`.
-- One permit above them lets in guests' IPv4 on the adapters that are their
-  gateway, while the TUN has the default route. It belongs to
+- One permit above them lets in guests' IPv4 on the virtual switches' adapters
+  that are their gateway, while the TUN has the default route. It belongs to
   `killswitch.exe`'s own session, so it goes when `run` ends, however it does,
   and no boot starts with it.
 - It goes before the TUN does. Killed or crashed, Xray is seen ending by its
@@ -1726,18 +1726,24 @@ switch.
   answer.
 - In 230 kills and crashes of Xray on a Windows 11 virtual machine, 100 of them
   with every processor busy, with WSL2 sending 5000 datagrams a second, none left
-  by the PC's own network: 0 ms, where the smoke test fails above 10.
+  by the PC's own network: 0 ms, where the smoke test fails above 10. With
+  `killswitch.exe` killed in the same instant as Xray, Windows alone takes the
+  permit out: in 1 of 25 such kills guests' traffic left, for 80 ms.
 - While it is in, no filter tells where a guest's frame goes: Windows' routes do.
   What guests send to this PC's own networks leaves by them, their DNS to a
   resolver there included, and so does what they send wherever else a route
   nearer than the TUN's leads. A program's DNS and traffic of that kind is
   dropped.
 
-**Held with Xray up too:** WSL2 in its `mirrored` mode, as for half a second
-after each start of a TUN Windows sends what the guest sent into it by the PC's
-own network; what Windows routes with no NAT; and the internet for a Windows
-container in process isolation, whose programs Windows takes for this PC's, but
-not on the TUN's address.
+**Held with Xray up too:**
+
+- WSL2 in its `mirrored` mode: for up to half a second after a TUN starts,
+  Windows sends what the guest sent into it by the PC's own network;
+- a hotspot's devices: while Windows shares the PC's connection it sends Xray's
+  own into the TUN, and nothing gets out at all, this PC's traffic included;
+- what Windows routes with no NAT;
+- a Windows container in process isolation, but to the local network: Windows
+  takes its programs for this PC's, and they are not on the TUN's address.
 
 WSL2 with this in `%UserProfile%\.wslconfig` is no guest, as its connections are
 a Windows program's: it goes through the TUN and is held as any program is.
