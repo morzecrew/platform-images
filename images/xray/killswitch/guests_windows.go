@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -40,13 +41,15 @@ type guests struct {
 	gateways [][6]byte // the adapters it names
 	tun      uint32    // the TUN's interface index
 	xray     *owner    // the Xray whose TUN it is, nil while there is none
+	held     int64     // when hold was last called, in Unix ns
 }
 
 // owner is that Xray's process.
 type owner struct {
 	pid     uint32
 	process windows.Handle
-	leaving bool // it is ending, or about to be stopped
+	born    int64 // in Unix ns
+	leaving bool  // it is ending, or about to be stopped
 }
 
 // follow puts the permit in or out as the network is now. again is sent on
@@ -63,6 +66,7 @@ func (g *guests) follow(now network, xray string, again chan<- struct{}) error {
 		if g.xray = tunOwner(xray); g.xray == nil {
 			return nil // held, as nothing would tell of its end
 		}
+		g.xray.leaving = g.xray.born < g.held
 		go g.watch(g.xray, again)
 	}
 	if g.engine != 0 && slices.Equal(g.gateways, now.gateways) {
@@ -110,10 +114,11 @@ func (g *guests) rerouted() {
 	}
 }
 
-// hold takes it out before Xray is stopped, until another Xray has a TUN.
+// hold takes it out before Xray is stopped, until one started later has a TUN.
 func (g *guests) hold() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.held = time.Now().UnixNano()
 	if g.xray != nil {
 		g.xray.leaving = true
 	}
@@ -169,7 +174,9 @@ func tunOwner(xray string) *owner {
 			if err != nil {
 				return nil
 			}
-			return &owner{pid: e.ProcessID, process: process}
+			var born, exit, kernel, user windows.Filetime
+			_ = windows.GetProcessTimes(process, &born, &exit, &kernel, &user)
+			return &owner{pid: e.ProcessID, process: process, born: born.Nanoseconds()}
 		}
 	}
 	return nil
