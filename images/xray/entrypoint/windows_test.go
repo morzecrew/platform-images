@@ -6,6 +6,9 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -100,6 +103,29 @@ func TestWindowsStop(t *testing.T) {
 	}
 }
 
+// The kill switch holds guests before Xray gets its Ctrl+Break, which takes the
+// TUN's routes away.
+func TestWindowsHoldBeforeStop(t *testing.T) {
+	_, _, _ = syscall.NewLazyDLL("kernel32.dll").NewProc("AllocConsole").Call()
+	cmd, done := child(t, "graceful")
+	var asked string
+	kill := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.Method + " " + r.URL.Path
+		select {
+		case <-done:
+			t.Error("Xray was stopped before the kill switch answered")
+		case <-time.After(300 * time.Millisecond):
+		}
+	}))
+	defer kill.Close()
+	t.Setenv("XRAY_KILLSWITCH", kill.Listener.Addr().String())
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	stop(cmd, done)
+	if asked != "POST /hold" || cmd.ProcessState.ExitCode() != 3 {
+		t.Fatalf("asked %q, and Xray ended with %v", asked, cmd.ProcessState)
+	}
+}
+
 // Windows has no exec: the server runs as a child, and its status is ours.
 func TestWindowsExec(t *testing.T) {
 	exe, err := os.Executable()
@@ -173,5 +199,22 @@ func TestWindowsLocation(t *testing.T) {
 	}
 	if _, err := time.LoadLocation("Asia/Tokyo"); err != nil {
 		t.Errorf("no tzdata: %v", err)
+	}
+}
+
+// A start fetches no subscription while its proxy, an inbound of this Xray,
+// isn't up: Windows refuses a connection by an error number of its own.
+func TestWindowsUnheard(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if unheard(addr) {
+		t.Fatalf("%s is listened on, and was taken as unheard", addr)
+	}
+	_ = l.Close()
+	if !unheard(addr) {
+		t.Fatalf("nothing listens on %s, and it was not taken as unheard", addr)
 	}
 }
