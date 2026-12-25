@@ -13,11 +13,16 @@ TUN=utun99
 GW=169.254.10.1
 WORK="$(mktemp -d)"
 PID=""
+WEB=""
+AHEAD=""
 
 cleanup() {
 	[ -z "${PID}" ] || kill -9 "${PID}" 2>/dev/null || true
+	[ -z "${WEB}" ] || kill "${WEB}" 2>/dev/null || true
+	[ -z "${AHEAD}" ] || step -2M
 	rm -rf "${WORK}"
 }
+step() { date "$(date -v"$1" +%m%d%H%M%Y.%S)" >/dev/null; }
 trap cleanup EXIT
 
 fail() {
@@ -134,3 +139,117 @@ routes_gone || fail "routes on ${TUN} outlived Xray"
 ! kill -0 "${SCUTIL}" 2>/dev/null || fail "Xray's scutil session (${SCUTIL}) outlived it"
 resolves www.example.org || fail "nothing resolves after Xray"
 pass "after kill -9: ${TUN}, its routes and the resolver are gone, and ${BASE} resolves again"
+
+# A wake restarts Xray, under a subscription, where the entrypoint stays its
+# parent. No runner can sleep: its clock is set two minutes forward instead,
+# which reads the same, the wall clock ahead of the one that stops in a sleep.
+mkdir "${WORK}/www" "${WORK}/sub"
+printf '{"outbounds": [{"tag": "sub-a", "protocol": "vless", "settings": {"address": "127.0.0.1", "port": 1, "id": "%s", "encryption": "none"}}]}\n' \
+	"$(uuidgen | tr '[:upper:]' '[:lower:]')" >"${WORK}/www/sub.json"
+printf 'http://127.0.0.1:18080/sub.json\n' >"${WORK}/url"
+cat >"${WORK}/sub/config.json" <<EOF
+{"log": {"loglevel": "warning"},
+ "inbounds": [{"tag": "probe", "listen": "127.0.0.1", "port": 17891, "protocol": "socks"}],
+ "outbounds": {"\$subscription": "${WORK}/url"}}
+EOF
+python3 -m http.server 18080 --bind 127.0.0.1 --directory "${WORK}/www" >/dev/null 2>&1 &
+WEB=$!
+listens() { nc -z 127.0.0.1 "$1" >/dev/null 2>&1; }
+await() { # <what it waits for> <command...>: for 30 seconds
+	local what="$1"
+	shift
+	for _ in $(seq 60); do
+		"$@" && return
+		sleep 0.5
+	done
+	fail "no ${what} after 30 seconds"
+}
+await "web server" listens 18080
+env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin XRAY_SOURCE_DIR="${WORK}/sub" XRAY_RUNTIME_DIR="${WORK}/run2" \
+	"${BIN}/xray-entrypoint" run >"${WORK}/xray.log" 2>&1 &
+PID=$!
+await "Xray on the subscription" listens 17891
+before="$(pgrep -P "${PID}" -x xray)" || fail "no Xray under the entrypoint"
+sleep 5
+[ "$(pgrep -P "${PID}" -x xray)" = "${before}" ] || fail "Xray was restarted with no sleep"
+step +2M
+AHEAD=1
+woken() { grep -q 'the Mac slept for [12]m' "${WORK}/xray.log"; }
+await "restart on a wake" woken
+restarted() { local p; p="$(pgrep -P "${PID}" -x xray)" && [ "${p}" != "${before}" ] && listens 17891; }
+await "new Xray" restarted
+after="$(pgrep -P "${PID}" -x xray)"
+step -2M
+AHEAD=""
+sleep 5
+[ "$(pgrep -P "${PID}" -x xray)" = "${after}" ] || fail "a clock set back restarted Xray"
+kill "${PID}"
+wait "${PID}" 2>/dev/null || true
+PID=""
+pass "a wake restarts Xray once, and nothing else does"
+
+# tcpUserTimeout on macOS (patches/05-darwin-user-timeout.patch): two
+# connections to one server, pf dropping every packet to and from it, and
+# only the one whose outbound sets 3 seconds is given up.
+mkdir "${WORK}/uto"
+cat >"${WORK}/uto/config.json" <<EOF
+{"log": {"loglevel": "warning"},
+ "inbounds": [
+   {"tag": "with", "listen": "127.0.0.1", "port": 17892, "protocol": "dokodemo-door", "settings": {"address": "127.0.0.1", "port": 18081}},
+   {"tag": "without", "listen": "127.0.0.1", "port": 17893, "protocol": "dokodemo-door", "settings": {"address": "127.0.0.1", "port": 18081}}],
+ "outbounds": [
+   {"tag": "plain", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}},
+   {"tag": "timed", "protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}, "streamSettings": {"sockopt": {"tcpUserTimeout": 3000}}}],
+ "routing": {"rules": [{"inboundTag": ["with"], "outboundTag": "timed"}]}}
+EOF
+"${BIN}/xray" run -confdir "${WORK}/uto" >"${WORK}/xray.log" 2>&1 &
+PID=$!
+await "Xray with tcpUserTimeout" listens 17893
+PFTOKEN="$(pfctl -E 2>&1 | sed -n 's/^Token : //p')"
+gave_up="$(python3 - <<'EOF'
+import socket, subprocess, time
+
+srv = socket.create_server(("127.0.0.1", 18081))
+srv.settimeout(10)
+conns = []
+for port in (17892, 17893):
+    c = socket.create_connection(("127.0.0.1", port), 5)
+    c.sendall(b"a")
+    # Xray retries the dial of the probe that waited for its port: that
+    # connection sends nothing, and is passed over.
+    while (s := srv.accept()[0]).recv(1) != b"a":
+        s.close()
+    s.sendall(b"b")
+    assert c.recv(1) == b"b"
+    conns.append((c, s))
+subprocess.run(["pfctl", "-q", "-a", "com.apple/smoke", "-f", "-"], check=True,
+               input=b"block drop quick proto tcp from any to any port 18081\nblock drop quick proto tcp from any port 18081 to any\n")
+for c, _ in conns:
+    c.sendall(b"x")
+start = time.time()
+
+
+def closed(c, wait):
+    c.settimeout(wait)
+    try:
+        return c.recv(1) == b""
+    except TimeoutError:
+        return False
+    except ConnectionError:
+        return True
+
+
+timed = closed(conns[0][0], 30)
+took = time.time() - start
+print(f"{'closed' if timed else 'open'} {took:.0f} {'closed' if closed(conns[1][0], 1) else 'open'}")
+EOF
+)" || true
+pfctl -q -a com.apple/smoke -F rules 2>/dev/null || true
+[ -z "${PFTOKEN}" ] || pfctl -q -X "${PFTOKEN}" 2>/dev/null || true
+read -r timed took plain <<<"${gave_up}"
+[ "${timed}" = closed ] && [ "${took}" -ge 2 ] && [ "${plain}" = open ] ||
+	fail "tcpUserTimeout 3000: the connection with it is '${timed}' after ${took:-?} s, the one without '${plain}'"
+kill "${PID}"
+wait "${PID}" 2>/dev/null || true
+PID=""
+pass "a dead connection is given up after tcpUserTimeout (${took} s for 3), and one without it is not"

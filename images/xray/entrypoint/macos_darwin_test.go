@@ -155,3 +155,19 @@ func TestHostZoneHere(t *testing.T) {
 	}
 	t.Logf("console locale %q, languages %q, %v", locale, langs, err)
 }
+
+func TestDefaultRoute(t *testing.T) {
+	const head = "Routing tables\n\nInternet:\nDestination        Gateway            Flags               Netif Expire\n"
+	for out, want := range map[string]bool{
+		head + "default            192.168.64.1       UGScg                 en0       \n1                  169.254.10.1       UGSc              utun99       \n": true,
+		head + "default            link#24            UCSg              utun99       \ndefault            192.168.64.1       UGScIg                en0       \n": true,
+		head + "default            100.64.0.1         UGScg             utun4       \n":                                                                          false,
+		head + "default            link#7             UCSI                  en0      !\n":                                                                        false,
+		head + "127                127.0.0.1          UCS                   lo0       \n":                                                                        false,
+		"": false,
+	} {
+		if got := defaultRoute(out); got != want {
+			t.Errorf("defaultRoute = %v for\n%s", got, out)
+		}
+	}
+}

@@ -1,0 +1,20 @@
+diff --git a/transport/internet/sockopt_darwin.go b/transport/internet/sockopt_darwin.go
+index c6f74ea..a31765f 100644
+--- a/transport/internet/sockopt_darwin.go
++++ b/transport/internet/sockopt_darwin.go
+@@ -135,6 +135,15 @@ func applyOutboundSocketOptions(network string, address string, fd uintptr, conf
+ 				return errors.New("failed to unset SO_KEEPALIVE", err)
+ 			}
+ 		}
++
++		// TCP_USER_TIMEOUT's nearest here, in seconds: checked as each
++		// retransmission is due, so a dead connection goes at the first one
++		// after it.
++		if config.TcpUserTimeout > 0 {
++			if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_RXT_CONNDROPTIME, int((int64(config.TcpUserTimeout)+999)/1000)); err != nil {
++				return errors.New("failed to set TCP_RXT_CONNDROPTIME", err)
++			}
++		}
+ 	}
+ 
+ 	if config.Interface != "" {

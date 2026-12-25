@@ -1564,6 +1564,18 @@ The Linux entries carry neither, and Docker ignores it.
   `169.254.10.1` by default, `autoSystemRoutingTable` for the routes, and
   `autoOutboundsInterface` keeping Xray's own connections off the TUN. It
   needs root. Whenever Xray exits, macOS removes the utun and its routes.
+- **After a sleep** of 30 seconds or more, with a
+  [subscription](#a-subscriptions-outbounds), the entrypoint restarts Xray,
+  once the Mac has a default route again. Xray's timers stand still while the
+  Mac sleeps, and its servers and the routers between drop its connections:
+  left running, it would send down dead ones for up to a minute. The
+  restart also probes every link at once, and a subscription whose interval
+  passed in the sleep is fetched. Apps' own connections through Xray are cut.
+  A clock set forward by as much reads as a sleep.
+
+  ```text
+  xray-entrypoint: the Mac slept for 14m3s: restarting Xray, whose connections died meanwhile
+  ```
 
 ### The system resolver
 
@@ -1875,6 +1887,7 @@ upstream builds its image (its `.github/docker/Dockerfile`: the same flags, on
 | [`02-freedom-dokodemo-rst.patch`](patches/02-freedom-dokodemo-rst.patch) | The same for a `dokodemo-door` handing TCP on through a `freedom` outbound, as a gate in front of REALITY does: a reset from the destination reaches the client as a reset. |
 | [`03-unix-socket-stale.patch`](patches/03-unix-socket-stale.patch) | An inbound listening on a Unix socket takes over a socket file nothing listens on, one a killed Xray left, where the bind failed on it until the file was removed. A socket that still answers a connection stays, whoever holds it, and so does anything at the path that isn't a socket: the bind fails on them as before. The lock file (`<path>.lock`) now stays when Xray releases it, so every Xray locks the same inode and no two can hold the lock for one path. |
 | [`04-hysteria-removed-user.patch`](patches/04-hysteria-removed-user.patch) | Removing a Hysteria2 user through the API closes the QUIC connections that logged in as it. Xray fails every request on one from then on but leaves it open, so the client kept using it and stayed shut out even once the user was added back. |
+| [`05-darwin-user-timeout.patch`](patches/05-darwin-user-timeout.patch) | `tcpUserTimeout` works on macOS, where Xray ignored it: an outbound's TCP connection is given up once what it sent has gone unacknowledged that long, rounded up to a second, at the next retransmission after it, so up to about twice as late. |
 
 ## Versions
 

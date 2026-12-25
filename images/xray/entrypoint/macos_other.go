@@ -9,3 +9,6 @@ import "github.com/morzecrew/platform-images/shared/go/envconf"
 // resolver on Linux, and its dns field on Windows (macos_darwin.go).
 func ownGeodata() error                 { return nil }
 func systemDNS([]*envconf.Config) error { return nil }
+
+// Never ready: Xray is not restarted on a wake (macos_darwin.go).
+func wakes() <-chan wake { return nil }
