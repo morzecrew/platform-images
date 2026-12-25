@@ -626,8 +626,25 @@ func supervise(src, run string, extra []string, s subSettings) error {
 	// and rewrite the runtime directory. Till it answers, subs and gw are its
 	// alone.
 	var refreshed, rounded chan bool
+	woke := wakes()
 	for {
+		// A wake waits for the refresh or the round under way, which may be
+		// rewriting the runtime directory.
+		wake := woke
+		if refreshed != nil || rounded != nil {
+			wake = nil
+		}
 		select {
+		case asleep := <-wake:
+			fmt.Fprintf(os.Stderr, "xray-entrypoint: the Mac slept for %v: restarting Xray, whose connections died meanwhile\n", asleep.Round(time.Second))
+			stop(cmd, done)
+			if cmd, done, err = launch(run, extra); err != nil {
+				return err
+			}
+			// The due time is on the clock that stood still. A fetch due now
+			// waits for the new Xray to listen, as the start's does.
+			subsDue, subWait = subsDue.Add(-asleep), true
+			timer.Reset(next(s))
 		case sig := <-sigs:
 			if runtime.GOOS == "windows" {
 				stop(cmd, done)

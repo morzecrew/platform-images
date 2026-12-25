@@ -7,6 +7,7 @@ package main
 // system resolver at the tun inbound's gateway for as long as Xray runs,
 // which Xray's own autoSystemDnsToGateway does only on Linux and FreeBSD, and
 // XRAY_TUN_SYSTEM_DNS_SPLIT leaves some domains to resolvers of their own.
+// With a subscription, Xray is restarted when the Mac wakes.
 
 import (
 	"crypto/rand"
@@ -236,4 +237,55 @@ func firstResolver(out string) string {
 		}
 	}
 	return ""
+}
+
+const (
+	wakePoll = 2 * time.Second
+	wakeMin  = 30 * time.Second // a shorter sleep leaves most connections alive
+)
+
+// wakes gives how long the Mac slept, after each sleep of wakeMin or more,
+// once it has a default route again. Xray's timers stand still in a sleep,
+// so on waking it goes on sending down connections its servers and the
+// routers between have dropped, and trusts each link's last probe, for up to
+// a minute; an Xray started now does neither, but one started before the
+// Mac's network is back would find every link down.
+func wakes() <-chan time.Duration {
+	c := make(chan time.Duration)
+	go func() {
+		var asleep time.Duration
+		for last := time.Now(); ; {
+			time.Sleep(wakePoll)
+			now := time.Now()
+			// What the wall clock counted and the monotonic one, which stops
+			// in a sleep, did not. A clock set forward reads as a sleep too,
+			// and costs one restart.
+			if d := now.Round(0).Sub(last.Round(0)) - now.Sub(last); d >= wakeMin {
+				asleep += d
+			}
+			last = now
+			if asleep > 0 && routed() {
+				c <- asleep
+				asleep = 0
+			}
+		}
+	}()
+	return c
+}
+
+func routed() bool {
+	out, _ := exec.Command("/usr/sbin/netstat", "-rn", "-f", "inet").Output()
+	return defaultRoute(string(out))
+}
+
+// defaultRoute is whether `netstat -rn -f inet` lists a default route by a
+// gateway outside every utun, as Xray looks for its own connections'.
+func defaultRoute(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 4 && f[0] == "default" && strings.Contains(f[2], "G") && !strings.HasPrefix(f[3], "utun") {
+			return true
+		}
+	}
+	return false
 }
