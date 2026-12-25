@@ -210,12 +210,15 @@ gave_up="$(python3 - <<'EOF'
 import socket, subprocess, time
 
 srv = socket.create_server(("127.0.0.1", 18081))
+srv.settimeout(10)
 conns = []
 for port in (17892, 17893):
     c = socket.create_connection(("127.0.0.1", port), 5)
     c.sendall(b"a")
-    s = srv.accept()[0]
-    s.recv(1)
+    # Xray retries the dial of the probe that waited for its port: that
+    # connection sends nothing, and is passed over.
+    while (s := srv.accept()[0]).recv(1) != b"a":
+        s.close()
     s.sendall(b"b")
     assert c.recv(1) == b"b"
     conns.append((c, s))
