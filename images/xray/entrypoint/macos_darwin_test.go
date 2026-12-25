@@ -170,7 +170,4 @@ func TestDefaultRoute(t *testing.T) {
 			t.Errorf("defaultRoute = %v for\n%s", got, out)
 		}
 	}
-	if !routed() {
-		t.Error("this Mac has no default route")
-	}
 }

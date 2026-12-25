@@ -626,24 +626,42 @@ func supervise(src, run string, extra []string, s subSettings) error {
 	// and rewrite the runtime directory. Till it answers, subs and gw are its
 	// alone.
 	var refreshed, rounded chan bool
-	woke := wakes()
+	// Not under a gateway, whose devices the runtime directory may be behind.
+	var woke <-chan wake
+	if len(subs) > 0 && gw.api == "" {
+		woke = wakes()
+	}
 	for {
-		// A wake waits for the refresh or the round under way, which may be
-		// rewriting the runtime directory.
+		// A wake waits for the refresh under way, which may be rewriting the
+		// runtime directory.
 		wake := woke
-		if refreshed != nil || rounded != nil {
+		if refreshed != nil {
 			wake = nil
 		}
 		select {
-		case asleep := <-wake:
-			fmt.Fprintf(os.Stderr, "xray-entrypoint: the Mac slept for %v: restarting Xray, whose connections died meanwhile\n", asleep.Round(time.Second))
-			stop(cmd, done)
-			if cmd, done, err = launch(run, extra); err != nil {
-				return err
+		case w := <-wake:
+			// The due time is on the clock that stood still, unless a refresh
+			// has set it since.
+			if subsDue.Add(-s.interval).Before(w.ended) {
+				subsDue = subsDue.Add(-w.asleep)
 			}
-			// The due time is on the clock that stood still. A fetch due now
-			// waits for the new Xray to listen, as the start's does.
-			subsDue, subWait = subsDue.Add(-asleep), true
+			// A refresh may have restarted Xray since, or have left a runtime
+			// directory Xray can't start on.
+			if launched.Before(w.ended) {
+				slept := w.asleep.Round(time.Second)
+				if _, err := testConfig(run, extra, running); err != nil {
+					fmt.Fprintf(os.Stderr, "xray-entrypoint: the Mac slept for %v, and Xray keeps running, as it could not start again: %v\n", slept, err)
+				} else {
+					fmt.Fprintf(os.Stderr, "xray-entrypoint: the Mac slept for %v: restarting Xray, whose connections died meanwhile\n", slept)
+					stop(cmd, done)
+					if cmd, done, err = launch(run, extra); err != nil {
+						return err
+					}
+					// A fetch due now waits for the new Xray to listen, as
+					// the start's does.
+					subWait = true
+				}
+			}
 			timer.Reset(next(s))
 		case sig := <-sigs:
 			if runtime.GOOS == "windows" {
@@ -959,12 +977,22 @@ func reload(src, run string, extra []string) (bool, bool, error) {
 	return true, true, nil
 }
 
+// A sleep of the machine: how long, and when it was seen to have ended.
+type wake struct {
+	asleep time.Duration
+	ended  time.Time
+}
+
+// When Xray was last started.
+var launched time.Time
+
 func launch(run string, extra []string) (*exec.Cmd, chan error, error) {
 	cmd := exec.Command(img.Bin, append([]string{"run", "-confdir", run}, extra...)...)
 	cmd.Stdout, cmd.Stderr, cmd.SysProcAttr = os.Stdout, os.Stderr, childAttr()
 	if err := cmd.Start(); err != nil {
 		return nil, nil, fmt.Errorf("Xray could not be started (%v)", err)
 	}
+	launched = time.Now()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	return cmd, done, nil

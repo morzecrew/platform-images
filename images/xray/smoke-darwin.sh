@@ -14,12 +14,15 @@ GW=169.254.10.1
 WORK="$(mktemp -d)"
 PID=""
 WEB=""
+AHEAD=""
 
 cleanup() {
 	[ -z "${PID}" ] || kill -9 "${PID}" 2>/dev/null || true
 	[ -z "${WEB}" ] || kill "${WEB}" 2>/dev/null || true
+	[ -z "${AHEAD}" ] || step -2M
 	rm -rf "${WORK}"
 }
+step() { date "$(date -v"$1" +%m%d%H%M%Y.%S)" >/dev/null; }
 trap cleanup EXIT
 
 fail() {
@@ -169,14 +172,15 @@ await "Xray on the subscription" listens 17891
 before="$(pgrep -P "${PID}" -x xray)" || fail "no Xray under the entrypoint"
 sleep 5
 [ "$(pgrep -P "${PID}" -x xray)" = "${before}" ] || fail "Xray was restarted with no sleep"
-step() { date "$(date -v"$1" +%m%d%H%M%Y.%S)" >/dev/null; }
 step +2M
+AHEAD=1
 woken() { grep -q 'the Mac slept for [12]m' "${WORK}/xray.log"; }
 await "restart on a wake" woken
 restarted() { local p; p="$(pgrep -P "${PID}" -x xray)" && [ "${p}" != "${before}" ] && listens 17891; }
 await "new Xray" restarted
 after="$(pgrep -P "${PID}" -x xray)"
 step -2M
+AHEAD=""
 sleep 5
 [ "$(pgrep -P "${PID}" -x xray)" = "${after}" ] || fail "a clock set back restarted Xray"
 kill "${PID}"

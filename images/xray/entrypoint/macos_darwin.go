@@ -250,10 +250,10 @@ const (
 // routers between have dropped, and trusts each link's last probe, for up to
 // a minute; an Xray started now does neither, but one started before the
 // Mac's network is back would find every link down.
-func wakes() <-chan time.Duration {
-	c := make(chan time.Duration)
+func wakes() <-chan wake {
+	c := make(chan wake)
 	go func() {
-		var asleep time.Duration
+		var w wake
 		for last := time.Now(); ; {
 			time.Sleep(wakePoll)
 			now := time.Now()
@@ -261,12 +261,17 @@ func wakes() <-chan time.Duration {
 			// in a sleep, did not. A clock set forward reads as a sleep too,
 			// and costs one restart.
 			if d := now.Round(0).Sub(last.Round(0)) - now.Sub(last); d >= wakeMin {
-				asleep += d
+				w = wake{w.asleep + d, now}
 			}
 			last = now
-			if asleep > 0 && routed() {
-				c <- asleep
-				asleep = 0
+			if w.asleep > 0 && routed() {
+				// Not taken while a refresh runs: tried again, and the route
+				// looked for again.
+				select {
+				case c <- w:
+					w = wake{}
+				default:
+				}
 			}
 		}
 	}()
