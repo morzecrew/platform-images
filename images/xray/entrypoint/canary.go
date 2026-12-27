@@ -378,13 +378,21 @@ func (l canaryLine) paths() []canaryPath {
 	return paths
 }
 
+// blockAll is the outbound, tagged block, that drops all it is given: at once,
+// and without logging where it was going. Freedom sends out whatever its
+// firewall doesn't block, so the one rule has no condition.
+func blockAll() map[string]any {
+	return map[string]any{"tag": "block", "protocol": "freedom", "settings": map[string]any{
+		"firewall": []any{map[string]any{"action": "block", "delay": 0, "logLevel": "none"}}}}
+}
+
 // canaryDoc is the config $canary stands for: per target and check, a probe
 // inbound and a UDP one to udpHost:udpPort where the check has one, tagged
 // <key>/<check> and <key>/<check>/udp, both routed to the check's outbound,
 // out:<key>/<check>.
 func canaryDoc(lines []canaryLine, udpHost string, udpPort int) map[string]any {
 	inbounds := []any{}
-	outbounds := []any{map[string]any{"tag": "block", "protocol": "blackhole"}}
+	outbounds := []any{blockAll()}
 	var rules []any
 	for i, l := range lines {
 		base := canaryBase + canaryStride*i

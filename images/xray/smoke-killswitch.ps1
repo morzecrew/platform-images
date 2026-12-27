@@ -89,7 +89,7 @@ function Start-Xray([string]$Payload, [switch]$Tun) {
         fakedns = @(@{ ipPool = '198.18.0.0/16'; poolSize = 65535 })
         inbounds = $in
         outbounds = @(@{ tag = 'direct'; protocol = 'freedom'; streamSettings = @{ sockopt = @{ domainStrategy = 'UseIPv4' } } }
-            @{ tag = 'block'; protocol = 'blackhole' }, @{ tag = 'dns'; protocol = 'dns' })
+            @{ tag = 'block'; protocol = 'freedom'; settings = @{ firewall = @(@{ action = 'block'; delay = 0; logLevel = 'none' }) } }, @{ tag = 'dns'; protocol = 'dns' })
         routing = @{ rules = @(@{ inboundTag = @('lookup'); outboundTag = 'direct' }
                 @{ inboundTag = @('tun'); port = '53'; outboundTag = 'dns' }, @{ ip = @("$sink/32"); outboundTag = 'block' }) }
     } | ConvertTo-Json -Depth 9 | Set-Content -Encoding ascii "$work\xray.json"

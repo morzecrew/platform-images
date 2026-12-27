@@ -754,7 +754,7 @@ cat >"${WORK}/sub/10-local.json" <<EOF
 {"inbounds": [{"listen": "127.0.0.1", "port": ${PROBE_PORT}, "protocol": "http"},
    {"listen": "127.0.0.1", "port": ${SUB_VLESS_PORT}, "protocol": "vless", "tag": "sub-in",
     "settings": {"clients": [{"id": "${SUB_ID}"}], "decryption": "none"}}],
- "outbounds": [{"tag": "block", "protocol": "blackhole"},
+ "outbounds": [{"tag": "block", "protocol": "freedom", "settings": {"firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}},
    {"tag": "to-target", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:${TARGET_PORT}", "finalRules": [{"action": "allow"}]}}],
  "routing": {"balancers": [{"tag": "sub", "selector": ["sub-"]}],
    "rules": [{"type": "field", "inboundTag": ["sub-in"], "outboundTag": "to-target"},
