@@ -201,7 +201,7 @@ func TestCanaryOutbounds(t *testing.T) {
 			  "sockopt": {"tcpUserTimeout": 15000}}}`
 	}
 	want := map[string]string{
-		"block": `{"tag": "block", "protocol": "blackhole"}`,
+		"block": `{"tag": "block", "protocol": "freedom", "settings": {"firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}}`,
 		"out:spb@lv/reality": `{"protocol": "vless",
 			"settings": {` + vless + `, "flow": "xtls-rprx-vision"},
 			"streamSettings": {"network": "raw", "security": "reality", ` + reality + `}}`,
@@ -271,6 +271,10 @@ func TestCanaryOutbounds(t *testing.T) {
 	}
 }
 
+// blockJSON is the outbound that drops everything. An edit to it can turn it
+// into one that sends traffic out, so the tests hold it to the letter.
+const blockJSON = `{"protocol":"freedom","settings":{"firewall":[{"action":"block","delay":0,"logLevel":"none"}]},"tag":"block"}`
+
 // Target i's checks from 11000 + 100*i, in the layout the canary's measure
 // service reads; each inbound routed to its own check's outbound, the first
 // outbound a blackhole and the last rule a block.
@@ -314,7 +318,7 @@ func TestCanaryPorts(t *testing.T) {
 		t.Errorf("inbounds\n got %v\nwant %v", ports, want)
 	}
 	outs := doc["outbounds"].([]any)
-	if first := outs[0].(map[string]any); first["tag"] != "block" || first["protocol"] != "blackhole" || len(first) != 2 {
+	if first := norm(t, outs[0]); first != blockJSON {
 		t.Errorf("the first outbound, Xray's default, is %v", first)
 	}
 	tags := map[string]bool{}
@@ -423,7 +427,7 @@ func TestCanaryResolves(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got := norm(t, asJSON(t, configs[0])); got != `{"inbounds":[],"outbounds":[{"protocol":"blackhole","tag":"block"}],"routing":{"rules":[{"network":"tcp,udp","outboundTag":"block"}]}}` {
+		if got := norm(t, asJSON(t, configs[0])); got != `{"inbounds":[],"outbounds":[`+blockJSON+`],"routing":{"rules":[{"network":"tcp,udp","outboundTag":"block"}]}}` {
 			t.Errorf("%s: %s", name, got)
 		}
 		if note := configs[0].Refs[0].Note; note != "no target in "+file+" yet: every check fails" {

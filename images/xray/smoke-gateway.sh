@@ -139,7 +139,7 @@ server() { # <group> <port> <exit port> <sub port>
 		 "outbounds": [
 		   {"tag": "direct", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:$3", "finalRules": [{"action": "allow"}]}},
 		   {"tag": "sub", "protocol": "freedom", "settings": {"redirect": "127.0.0.1:$4", "finalRules": [{"action": "allow"}]}},
-		   {"tag": "block", "protocol": "blackhole"}],
+		   {"tag": "block", "protocol": "freedom", "settings": {"firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}}],
 		 "routing": {"rules": [
 		   {"domain": ["domain:sub.dotdash.internal"], "user": ["regexp:^relay-"], "outboundTag": "sub"},
 		   {"domain": ["domain:sub.dotdash.internal"], "outboundTag": "block"},

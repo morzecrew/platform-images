@@ -412,7 +412,7 @@ func gatewayDoc(groups []gwGroup, o gwOptions, prefixes map[string][]string) map
 		map[string]any{"tag": "subscriptions", "listen": o.listen, "port": gwSubscriptionsPort, "protocol": "http"},
 		map[string]any{"tag": "tunnel", "listen": o.listen, "port": gwTunnelPort, "protocol": "http"},
 	}
-	outbounds := []any{map[string]any{"tag": "block", "protocol": "blackhole"}}
+	outbounds := []any{blockAll()}
 	var selectors []string
 	for _, g := range groups {
 		for _, l := range g.legs {

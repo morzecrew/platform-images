@@ -50,7 +50,7 @@ try {
 {
   "log": {"loglevel": "warning"},
   "inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": $port, "protocol": "socks", "settings": {"udp": true}}],
-  "outbounds": [{"tag": "direct", "protocol": "freedom"}, {"tag": "block", "protocol": "blackhole"}],
+  "outbounds": [{"tag": "direct", "protocol": "freedom"}, {"tag": "block", "protocol": "freedom", "settings": {"firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}}],
   "routing": {"rules": [{"ip": ["geoip:private"], "outboundTag": "direct"}]}
 }
 "@ | Set-Content -Encoding ascii "$work\etc\config.json"
