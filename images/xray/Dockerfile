@@ -15,7 +15,7 @@ ARG XRAY_COMMIT=cb0b20ee851d7fd68a903756b0c6ae3cd6486349
 # each build fetches its geodata from `latest`; the digest is what makes a
 # rebuild here ship the same geoip.dat and geosite.dat. Moved with the version
 # by .github/workflows/follow-digest.yaml -- see docker-bake.hcl.
-ARG XRAY_IMAGE_DIGEST=sha256:79bff179bca033e4ffd65b44ff194561330e1514ebf55a9da44aadd6a195afb7
+ARG XRAY_IMAGE_DIGEST=sha256:71e6e870069197b572761ebcb3c528778c1b9cde7c72e6cdc9afea9e9ab0abd5
 # renovate: datasource=docker depName=golang extractVersion=^(?<version>\d+\.\d+\.\d+)-alpine$
 ARG GO_VERSION=1.27.5
 # Wintun's prebuilt DLL for the windows payload, pinned by the sha256 of the
